@@ -8,8 +8,9 @@
 # platform's facts; the real tenant files render; and svc-hello's database
 # renders what is live.
 #
-# Advisory for now: no repo in this org requires a passing check yet
-# (ADR-0018 §7), so a red result shows a mistake; it does not block a merge.
+# Advisory: this repo's ruleset requires a pull request but no passing check
+# (read 2026-11-28; edge-config and svc-hello do require theirs), so a red
+# result shows a mistake; it does not block a merge.
 name: charts
 
 on:
