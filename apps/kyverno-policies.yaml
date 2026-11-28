@@ -7,13 +7,13 @@
 # PR that never touches the install.
 #
 # Wave 3, after the engine (wave 0) has installed Config Connector's CRDs and
-# before the tenants (wave 4) exist. Both policies in kyverno/policies match
-# Config Connector kinds by name, and Kyverno can only write a webhook rule for
-# a kind its discovery can resolve. The CRD watcher turned on in
-# apps/kyverno.yaml picks a new CRD up in seconds rather than at the next
-# fifteen-minute resync. The reality gate is therefore in force before the
-# first tenant namespace exists, so there is no window in which a cloud object
-# could be made by hand in one.
+# before the tenants (wave 4) exist. Three of the four policies in
+# kyverno/policies match Config Connector kinds by name, and Kyverno can only
+# write a webhook rule for a kind its discovery can resolve. The CRD watcher
+# turned on in apps/kyverno.yaml picks a new CRD up in seconds rather than at
+# the next fifteen-minute resync. The reality gate is therefore applied
+# before the first tenant namespace exists; applied is not yet enforcing, as
+# the section on "Healthy" below explains.
 #
 # The retry block is the backstop for the same race in its harsher form: if
 # this Application syncs while the `ClusterPolicy` CRD is still arriving, the

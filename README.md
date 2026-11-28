@@ -8,12 +8,35 @@ the ApplicationSets that turn each tenant file and each route file into
 objects. The platform's own Helm charts live here too; a team supplies a
 values file, and only the platform renders the charts with it.
 
-**State, 2026-11-28.** Built through milestone M3 (see the
+**State, 2026-11-28.** Built through milestone M3; the
 [glossary](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/GLOSSARY.md)
-for milestone and claim names such as C-05). The cluster is torn down between
-sessions on purpose, so nothing here is running now. Until M2b this repo drove
+explains the milestone names and the other project words. Comments in the
+files cite numbered claims such as C-28: those are the design's predictions,
+not a service's `claims.yaml`. The cluster is torn down between sessions on
+purpose, so nothing here is running now. Until M2b this repo drove
 Crossplane; that engine is retired, and its files are still in the tree
 ([The retired engine](#the-retired-engine)).
+
+**If you came to copy something.** Five pieces are small enough to lift. Each
+is explained under [Guards worth copying](#guards-worth-copying) or
+[What the Kyverno policies refuse](#what-the-kyverno-policies-refuse):
+
+- `apps/systems.yaml`, lines 39-60 and 82-89: ApplicationSet settings so a
+  removed or renamed file deletes no tenant, and the value-file order.
+- `charts/system/templates/argocd.yaml`, lines 6-83: a tenant AppProject and
+  its deny list.
+- `kyverno/policies/deny-raw-cloud-resources.yaml` and
+  `kyverno/policies/deny-edge-objects.yaml`: deny rules that key off who is
+  asking.
+- `charts/system/templates/guard.yaml`: a retired name cannot be reused.
+- `charts/claims/values.schema.json`: a closed schema as the boundary.
+
+The first and fourth are plain Argo CD and Helm. The others are written for
+Config Connector, GKE or Cloud SQL, and all but the last two carry this
+build's label key. They are written for Argo CD v3.4.6, Kyverno 1.19.2 and
+Config Connector 1.156.0. Re-test what you take.
+[What is tied to this environment](#what-is-tied-to-this-environment) lists
+the rest.
 
 ## How the root finds this repo
 
@@ -70,15 +93,16 @@ every child as Healthy.
   Config Connector's CRDs (`apps/config-connector.yaml:5-8`).
 - **Wave 2, `kyverno`.** Kyverno itself. The next wave's policies are
   instances of its CRD, so they wait for it (`apps/kyverno-policies.yaml:3-7`).
-- **Wave 3, `kyverno-policies`.** After the engine, because the policies match
-  Config Connector kinds by name and Kyverno can only write a webhook rule for
-  a kind it can resolve. Before the tenants, so there is no window in which a
-  cloud object could be made by hand in a tenant namespace
-  (`apps/kyverno-policies.yaml:9-16`). `global.crdWatcher: true` makes Kyverno
+- **Wave 3, `kyverno-policies`.** After the engine, because three of the four
+  policies match Config Connector kinds by name and Kyverno can only write a
+  webhook rule for a kind it can resolve. Before the tenants, so the policies
+  are applied before the first tenant namespace exists
+  (`apps/kyverno-policies.yaml:9-16`). Applied is not yet enforcing: see
+  "Healthy is a weak signal" below. `global.crdWatcher: true` makes Kyverno
   see a new CRD in seconds rather than at its 15-minute resync
   (`apps/kyverno.yaml:66-78`).
 - **Wave 4, `systems` and `edge`.** The tenants, and the Gateways.
-- **Wave 5, `edge-routes`.** A route renders into a System's namespace, so the
+- **Wave 5, `edge-routes`.** A route renders into a tenant's namespace, so the
   namespace comes first (`apps/edge-routes.yaml:1-5`).
 
 Every Application here, and every one the ApplicationSets generate, carries
@@ -87,7 +111,7 @@ not the ordering.
 
 ## From a tenant file to objects
 
-A tenant is one file in the
+A tenant, called a `System` in the files and below, is one file in the
 [`systems`](https://github.com/platform-factory/systems) repo. This is
 `tenants/svc-hello.yaml` without its comments:
 
@@ -111,7 +135,7 @@ spec:
 `charts/system` with three value files (lines 86-89). The file is read as
 values; nothing applies it as an object.
 
-`charts/system` turns those five fields into 17 objects: the namespace with
+`charts/system` turns that file into 17 objects: the namespace with
 its Pod Security labels, two NetworkPolicies (default deny, and the
 platform's allow list), a ResourceQuota from the size class, the team's
 `admin` RoleBinding, the System's ServiceAccount, the seed Job's ServiceAccount,
@@ -129,11 +153,10 @@ The tenant's two Applications:
   `charts/claims` in the platform's project (`argocd.yaml:126-175`).
 
 `charts/system/values.schema.json` checks the merged values and is closed at
-every level. It carries the old System API's rules and refuses names that
-would collide with the platform's own: a name ending `-system` or `-claims`,
-platform and GKE namespaces, platform Application names, and the Google
-service accounts and registries the platform's Terraform creates
-(`charts/system/README.md` lists them).
+every level. It refuses names that would collide with the platform's own: a
+name ending `-system` or `-claims`, platform and GKE namespaces, platform
+Application names, and the Google service accounts and registries the
+platform's Terraform creates (`charts/system/README.md` lists them).
 
 ## From a claims file to Config Connector resources
 
@@ -164,8 +187,7 @@ platform. Every level is closed, so an unknown key is refused rather than
 ignored. A System may have at most two databases; the name is lowercase
 letters and digits; engine, region and size are enums; size L needs
 `tier: critical` on the claim and a critical System; only size S may turn
-backups off. Review a change to this
-schema as policy.
+backups off. Review a change to this schema as policy.
 
 One claim renders ten objects: a `SQLInstance`, `SQLDatabase` and `SQLUser`
 (the user is the System's Google service account, so the app logs in with no
@@ -212,20 +234,23 @@ admission only (`background: false`), with `failurePolicy: Fail`. A "tenant
 namespace" is one that carries the label `platform.thecloudgeek.io/system`,
 which `charts/system` puts on every namespace it creates.
 
-| Policy | In a tenant namespace, it refuses |
+| Policy | What it refuses (in a tenant namespace, unless the row says otherwise) |
 |---|---|
 | `deny-raw-cloud-resources` | a create, update or delete of any `sql`, `iam` or `artifactregistry` Config Connector object, by anyone except Argo CD's application controller, Config Connector's two writers and the garbage collector (and, for a delete, the namespace controller) |
 | `keep-abandon-annotation` | in every namespace and for every identity: an update that removes or changes `deletion-policy: abandon` on a Cloud SQL instance, database, user or Artifact Registry repository that has it |
 | `deny-edge-objects` | a Service of type LoadBalancer or NodePort, from anyone; an Ingress, any Gateway API object or the listed GKE gateway policy kinds, from anyone but Argo CD's application controller (and the garbage collector, and on delete the namespace controller) |
 | `require-system-label` | a cloud object or route object whose `platform.thecloudgeek.io/system` label is missing or does not equal the namespace's name |
 
-Why the git path needs no Kyverno rule of its own: the tenant's AppProject
-already refuses those kinds from the tenant's repo (see the deny list below).
-Kyverno covers `kubectl`, where a team holds the built-in `admin` role and
-Config Connector's `cnrm-admin` role aggregates into it
-(`deny-raw-cloud-resources.yaml:4-11`).
+For the cloud and route kinds the git path needs no Kyverno rule of its own:
+the tenant's AppProject already refuses them from the tenant's repo (see the
+deny list below), and Kyverno covers `kubectl`, where a team holds the
+built-in `admin` role and Config Connector's `cnrm-admin` role aggregates
+into it (`kyverno/policies/deny-raw-cloud-resources.yaml:4-11`). The Service
+rule is the exception: an AppProject cannot filter on a Service's type, so
+that rule exempts nobody and is the only wall on both paths
+(`kyverno/policies/deny-edge-objects.yaml:8-16`).
 
-Three things worth knowing before you trust a denial:
+Four things worth knowing before you trust a denial:
 
 - **Validate-only is a decision.** A mutating policy would rewrite an object
   after Argo CD applied it, and Argo CD would report drift for ever
@@ -236,6 +261,13 @@ Three things worth knowing before you trust a denial:
   Adding a Config Connector service is therefore an order across two repos:
   its group here first, then its permission in `platform-roles`
   (`deny-raw-cloud-resources.yaml:21-28`).
+- **A deny with no conditions needs `allowExistingViolations: false`.** With
+  Kyverno's default, an update to an object the rule would already have
+  refused is let through, and a deny with no conditions refuses every
+  object, so every update passed. A rehearsal on 2026-10-06 admitted a
+  `kubectl` edit of a database that way
+  (`kyverno/policies/deny-raw-cloud-resources.yaml:112-119`); check 9 of
+  `scripts/check_charts.py` holds every such rule to it.
 - **Healthy is a weak signal.** Argo CD v3.4.6 has no health check for
   `ClusterPolicy`, so `kyverno-policies` is Healthy once the objects exist,
   not once their rules are on a webhook. A rule for a kind the cluster does
@@ -250,8 +282,11 @@ behind, the `Fail` webhook blocks every write of a gated Config Connector kind
 
 ## Guards worth copying
 
-**A deleted file deletes no tenant** (ADR-0019 §1). The `systems`
-ApplicationSet owns every tenant's Application, and each of those owns a
+**A deleted file deletes no tenant**
+([ADR-0019](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/adr/0019-a-file-change-deletes-no-tenant-by-itself.md)
+§1; the other ADRs cited here are in the same
+[folder](https://github.com/platform-factory/platform-factory-concept/tree/main/docs/adr)).
+The `systems` ApplicationSet owns every tenant's Application, and each of those owns a
 namespace. Four settings make a merge that removes or renames
 `apps/systems.yaml`, or renames `tenants/` in the systems repo, delete
 nothing:
@@ -270,6 +305,16 @@ Also: `goTemplateOptions: ["missingkey=error"]` (`apps/systems.yaml:49`), so
 one malformed tenant file stops generation and, with `create-update`,
 changes and deletes nothing. `scripts/check_charts.py` fails if any of the
 four goes missing (checks 6 and 8).
+
+What the four do not cover: `metadata.name` edited inside a tenant file
+while the file keeps its name. The old tenant's Application then renders the
+new name and prunes the old tenant's Applications, AppProject and Config
+Connector objects; the Namespace stays. A local rehearsal on 2026-10-27
+observed it
+([M2b build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2b-engine-swap.md),
+case (x)). The `systems` repo's check refuses that edit (`name-matches-file`)
+but no passing check is required there, and the issue is open here as
+`platform-config#34`.
 
 **The platform's facts come last.** Helm lets the last value file win. The
 tenant ApplicationSet passes the tenant file, then `systems/retired.yaml`,
@@ -301,7 +346,8 @@ aggregate into `admin`.
 ## The pull-request check
 
 `.github/workflows/charts.yml` runs on every pull request and on pushes to
-`main`. It checks out this repo and the `systems` repo, installs Helm 3.19.4
+`main` and to `m2b-config-connector` (a branch name left in the trigger from
+M2b). It checks out this repo and the `systems` repo, installs Helm 3.19.4
 (the version Argo CD v3.4.6 bundles) against its published checksum, and runs
 `scripts/check_charts.py`. The top of that script lists its numbered checks:
 each must-fail case in `tests/charts/cases.yaml` is refused for the reason it
@@ -320,31 +366,10 @@ The concept repository's
 [docs/TRY-IT.md](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/TRY-IT.md)
 runs these with Docker and no cloud account. Its step 1 clones the repos into
 one folder and builds the `pf-try` toolbox image (Python 3.12 with PyYAML,
-and Helm 3.19.4). From that folder:
-
-Render one tenant file the way Argo CD does (its step 2):
-
-```sh
-tar -cf - systems platform-config | docker run --rm -i pf-try sh -euc '
-  tar -xf -
-  helm template svc-hello-system platform-config/charts/system --namespace svc-hello \
-    -f systems/tenants/svc-hello.yaml \
-    -f systems/retired.yaml \
-    -f platform-config/environments/reference.yaml' > svc-hello.yaml
-grep '^kind:' svc-hello.yaml | sort | uniq -c
-sed -n '/^---$/,$p' platform-factory-concept/docs/try-it/svc-hello.yaml | diff - svc-hello.yaml && echo "same as the committed copy"
-```
-
-Render svc-hello's database claim against these charts, with svc-hello's own
-pull-request check (its step 3):
-
-```sh
-tar -cf - svc-hello systems platform-config | docker run --rm -i pf-try sh -euc '
-  tar -xf -
-  python3 svc-hello/.github/scripts/check_claims.py --platform-config platform-config --systems systems'
-```
-
-Run this repo's chart checks (its step 4):
+and Helm 3.19.4). Its step 2 renders one tenant file the way Argo CD does,
+and its step 3 renders svc-hello's database claim against these charts with
+svc-hello's own pull-request check. Step 4 is this repo's chart check, run
+from that folder:
 
 ```sh
 tar -cf - systems platform-config | docker run --rm -i pf-try sh -euc '
@@ -376,7 +401,7 @@ each in `config-connector.yaml`, `edge.yaml`, `kyverno.yaml` and
 `kyverno-policies.yaml`, three in `systems.yaml`, six in `edge-routes.yaml`)
 and the 2 `sourceRepos` of the `edge` AppProject (`edge-routes.yaml:58-59`).
 Also `environments/reference.yaml:57` (`platformConfigRepo`, which the claims
-Application reads), `.github/workflows/charts.yml:34` (the `systems` checkout)
+Application reads), `.github/workflows/charts.yml:35` (the `systems` checkout)
 and `.github/CODEOWNERS`. Outside this repo, the root Application's source is
 the default of `root_app_repo_url` in `platform-bootstrap`'s
 `layers/3-argocd/variables.tf`.
@@ -388,10 +413,11 @@ account), and `environments/reference.yaml` lines 28, 45, 52 and 53. The two
 outside the environment file are there because no chart renders those
 files.
 
-**The label and API prefix, `platform.thecloudgeek.io`.** In 19 files: the
-two ApplicationSet files, the three platform charts' templates and the
-system chart's schema, the Gateways, three of the four Kyverno policies, the
-check script, the three fixture tenants, and `charts/route/README.md`. The label key ties the namespaces, the Gateways'
+**The label and API prefix, `platform.thecloudgeek.io`.** In 19 files besides
+this README: the two ApplicationSet files, the three platform charts'
+templates and the system chart's schema, the Gateways, three of the four
+Kyverno policies, the check script, the three fixture tenants, and
+`charts/route/README.md`. The label key ties the namespaces, the Gateways'
 `allowedRoutes` and the policies together, so it changes in all of them at
 once. `charts/system/values.schema.json:17` requires
 `apiVersion: platform.thecloudgeek.io/v1alpha1`, which every tenant file in
@@ -409,7 +435,7 @@ claims schema's region enum (`us-central1`, `us-east1`) and the names
 `edge-external` (the certificate map and the Cloud Armor policy) refer to
 objects that live outside this repo.
 
-**One check reads the live build.** Check 7 of `scripts/check_charts.py`
+**One check is pinned to this build's database.** Check 7 of `scripts/check_charts.py`
 compares svc-hello's rendered database with the instance `svc-hello-main` as
 it was read from the reference project on 2026-09-22.
 
@@ -445,15 +471,6 @@ it was read from the reference project on 2026-09-22.
 - **Tenants are separated against accidents, not attackers**
   ([the tenant model](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/design/platform-pattern.md#the-tenant-model)).
 
-## Adding a component
-
-1. Put its manifests, or a vendored chart, in a directory named for it.
-2. Add one Application in `apps/` that points at it, with a sync wave after
-   anything whose CRDs it needs, and a retry block.
-3. If it pulls images, route them through an Artifact Registry remote, and add
-   the upstream to `platform-bootstrap`'s `layers/0-foundation/registry.tf` if
-   no remote covers it.
-
 ## The retired engine
 
 *Note, 2026-11-28.* The 39 tracked files under `crossplane/` and
@@ -471,11 +488,11 @@ what it did under Crossplane is the
 
 ## Status
 
-Built through M3, 2026-11-28. M1 built the spine, M2 the paved road on
-Crossplane, M2b the swap to Config Connector (closed 2026-10-31) and M3 the
-approval boundary: routes, Gateways, the edge policies, tenant isolation and
-per-database grants (closed 2026-11-03). The grades are in the concept
-repository's
+M2b swapped Crossplane for Config Connector (closed 2026-10-31). M3 added
+the routes, the Gateways, the edge policies, default-deny network policies
+and Pod Security labels for tenant namespaces, and per-database grants
+(closed 2026-11-03). What each milestone tested, and what broke, is in the
+concept repository's
 [build logs](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/README.md),
 in particular
 [M3's](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m3-approval-boundary.md).
