@@ -53,7 +53,7 @@ environment:
   dockerHubRemote: us-central1-docker.pkg.dev/platform-factory-ref/docker-hub
 
   # This repository, which the claims Application renders charts/claims from.
-  # A fork in another organisation changes this line, not a chart.
+  # One of the lines that name this GitHub organisation; the README lists them.
   platformConfigRepo: https://github.com/platform-factory/platform-config
 
   # The revision of THIS repository that every chart-emitted Application reads
@@ -68,7 +68,7 @@ environment:
   # wildcard A record to its Gateway's address, so a route changes no DNS.
   # `externalZone` is public, delegated from Cloudflare by one manual step;
   # `internalZone` is private, bound to the VPC. 1-network creates both
-  # (planned, ADR-0021 §12; neither exists yet).
+  # (ADR-0021 §12; applied in M3, 2026-10-31).
   externalZone: ref.thecloudgeek.io
   internalZone: internal.ref.thecloudgeek.io
 
@@ -76,7 +76,7 @@ environment:
   # edge/ take by NamedAddress. `externalAddress` is a global static IPv4
   # address; `internalAddress` is a regional internal one in `region`. The
   # wildcard records of the two zones above point at them. 1-network reserves
-  # both (planned, ADR-0021 §12; neither exists yet).
+  # both (ADR-0021 §12; applied in M3, 2026-10-31).
   externalAddress: edge-external
   internalAddress: edge-internal
 
@@ -93,7 +93,7 @@ environment:
   # The regional proxy-only subnet the internal Gateway's Envoy proxies run in
   # (ADR-0021 §4). A tenant pod sees a connection from it, so the allow list
   # admits it on ingress, beside Google's health-check and load-balancer ranges.
-  # 1-network's edge_proxy_only_cidr output (planned; the subnet does not exist yet).
+  # 1-network's edge_proxy_only_cidr output (the subnet was created in M3, 2026-10-31).
   proxyOnlyRange: 10.40.0.0/23
 
   # The Kubernetes minor version the Pod Security labels are pinned to. The

@@ -1,848 +1,512 @@
 # platform-config
 
-The Argo CD root of the Platform Factory reference implementation: an
-app-of-apps (one root Application that creates other Applications) that
-installs and configures the shared platform layer. Everything the running
-platform is made of arrives through this repo, as a PR. `platform-bootstrap`
-(Terraform) stops at installing Argo CD and pointing it here — that is the
-"Terraform's last job" boundary (claim C-01).
+The Argo CD root of the Platform Factory reference build on GKE. One root
+Application syncs `apps/`, and each file there installs one part of the
+shared platform: Config Connector (the engine that turns Kubernetes objects
+into Google Cloud resources), Kyverno and its policies, the edge Gateways, and
+the ApplicationSets that turn each tenant file and each route file into
+objects. The platform's own Helm charts live here too; a team supplies a
+values file, and only the platform renders the charts with it.
+
+**State, 2026-11-28.** Built through milestone M3; the
+[glossary](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/GLOSSARY.md)
+explains the milestone names and the other project words. Comments in the
+files cite numbered claims such as C-28: those are the design's predictions,
+not a service's `claims.yaml`. The cluster is torn down between sessions on
+purpose, so nothing here is running now. Until M2b this repo drove
+Crossplane; that engine is retired, and its files are still in the tree
+([The retired engine](#the-retired-engine)).
+
+**If you came to copy something.** Five pieces are small enough to lift. Each
+is explained under [Guards worth copying](#guards-worth-copying) or
+[What the Kyverno policies refuse](#what-the-kyverno-policies-refuse):
+
+- `apps/systems.yaml`, lines 39-60 and 82-89: ApplicationSet settings so a
+  removed or renamed file deletes no tenant, and the value-file order.
+- `charts/system/templates/argocd.yaml`, lines 6-83: a tenant AppProject and
+  its deny list.
+- `kyverno/policies/deny-raw-cloud-resources.yaml` and
+  `kyverno/policies/deny-edge-objects.yaml`: deny rules that key off who is
+  asking.
+- `charts/system/templates/guard.yaml`: a retired name cannot be reused.
+- `charts/claims/values.schema.json`: a closed schema as the boundary.
+
+The first and fourth are plain Argo CD and Helm. The others are written for
+Config Connector, GKE or Cloud SQL, and all but the last two carry this
+build's label key. They are written for Argo CD v3.4.6, Kyverno 1.19.2 and
+Config Connector 1.156.0. Re-test what you take.
+[What is tied to this environment](#what-is-tied-to-this-environment) lists
+the rest.
 
 ## How the root finds this repo
 
-`platform-bootstrap`'s `3-argocd` layer installs Argo CD plus a single
-`root` Application whose source is this repo, path `apps/`, revision `main`,
-automated sync with prune and self-heal. Every YAML file in `apps/` is one
-child Application; each child owns one component and syncs it from
-elsewhere in this repo.
+`platform-bootstrap`'s `3-argocd` layer installs Argo CD and one `root`
+Application: this repo, path `apps/`, revision `main`, automated sync with
+prune and self-heal (`layers/3-argocd/variables.tf` in that repo). Every file
+in `apps/` is one child Application, and each child syncs one component from
+elsewhere in this repo or from another repo.
+
+## The tree
 
 ```
-apps/                          one Application per component — the root syncs this directory
-├── crossplane.yaml            wave 0: Crossplane core, Helm chart rendered from charts/crossplane
-├── crossplane-providers.yaml  wave 1: everything under crossplane/providers/
-├── crossplane-platform.yaml   wave 2: everything under crossplane/platform/
-├── kyverno.yaml               wave 2: Kyverno, Helm chart rendered from charts/kyverno
-├── compositions.yaml          wave 3: everything under crossplane/compositions/, recursively
-├── kyverno-policies.yaml      wave 3: everything under kyverno/policies/
-├── edge.yaml                  wave 4: the namespace `edge` and the two Gateways, rendered from edge/ (ADR-0021 §4)
-├── systems.yaml               wave 4: the tenants — a DIFFERENT repo, github.com/platform-factory/systems, path tenants/
-└── edge-routes.yaml           wave 5: the `edge` project and the two ApplicationSets that render edge-config's route files (ADR-0021 §2, §3)
+apps/                         what the root syncs: one file per component
+├── config-connector.yaml     wave 0: the engine, from config-connector/
+├── kyverno.yaml              wave 2: Kyverno, from the vendored chart in charts/kyverno
+├── kyverno-policies.yaml     wave 3: the four ClusterPolicies in kyverno/policies/
+├── systems.yaml              wave 4: ApplicationSet; one Application per tenant file in the systems repo, rendering charts/system
+├── edge.yaml                 wave 4: the namespace `edge` and the two Gateways, from edge/
+└── edge-routes.yaml          wave 5: the `edge` AppProject and two ApplicationSets; one Application per route file in edge-config, rendering charts/route
 charts/
-├── crossplane/                vendored upstream chart 2.3.5, unmodified (see charts/README.md)
-└── kyverno/                   vendored upstream chart 3.9.2, unmodified (see charts/README.md)
-crossplane/
-├── providers/                 ImageConfig (mirror rule), DeploymentRuntimeConfigs, Provider packages, in waves
-├── platform/                  ClusterProviderConfig, EnvironmentConfig, composition Functions, Crossplane's aggregated ClusterRole
-└── compositions/              the platform's own APIs — one subdirectory per kind
-    ├── system/                XRD + Composition + a non-applied example for `crossplane render`
-    └── database/              XRD + Composition + a non-applied example for `crossplane render`
-kyverno/
-└── policies/                  the validate-only ClusterPolicies: deny-raw and keep-abandon (M2), deny-edge-objects and require-system-label (ADR-0021 §9)
+├── system/                   the platform's chart: everything one tenant gets
+├── claims/                   the platform's chart: a service's databases
+├── route/                    the platform's chart: one route
+├── kyverno/                  vendored upstream chart 3.9.2, unmodified
+└── crossplane/               the retired engine's vendored chart; synced by nothing
+config-connector/             the operator, vendored unmodified (1.156.0), and the one ConfigConnector object
+edge/                         a small chart: namespace `edge`, Gateways `external` and `internal`
+environments/reference.yaml   the facts of this one environment, given to every chart
+kyverno/policies/             four validate-only ClusterPolicies
+scripts/check_charts.py       the pull-request check
+tests/charts/                 the check's must-fail and must-pass cases, and three fixture tenant files
+crossplane/                   the retired engine's manifests; synced by nothing
+.github/                      CODEOWNERS and workflows/charts.yml
 ```
 
-## Values you must change to run this somewhere else
+Five parts have a README with the detail: `charts/README.md` (the
+vendored charts and how to upgrade one), `charts/system/README.md`,
+`charts/claims/README.md`, `charts/route/README.md` and
+`config-connector/README.md`.
 
-This repo is meant to be copied, but copying it is not the one-value change
-it looks like. Two classes of literal in it are wired to this org, and copying
-the repo without changing them gives you a platform that either fails to
-install or — worse — installs against this org's repos instead of yours. The
-list below is two greps rather than a table of file and line numbers, because
-the grep cannot go stale and the table can.
-
-**Where the GitOps root reads from — change these first.**
-
-```
-grep -rn 'github.com/platform-factory' .
-```
-
-Seven `repoURL:` literals in `apps/` name this org: `crossplane.yaml`,
-`crossplane-providers.yaml`, `crossplane-platform.yaml`, `kyverno.yaml`,
-`compositions.yaml` and `kyverno-policies.yaml` point at
-`platform-factory/platform-config`, and `systems.yaml` points at
-`platform-factory/systems`. Repointing only the root `Application` in
-`platform-bootstrap`'s `3-argocd` layer is not enough: the root would read
-*your* `apps/`, and every child it creates would go straight back to syncing
-this org's repos. That failure is the quiet one at the GitOps layer: the root
-syncs cleanly from *your* fork, so nothing ever names the repo URL as the
-problem — your edits to your own `apps/` simply never take effect, and
-whatever breaks after that breaks against this org's project instead of
-yours. The grep's other hits are prose, the `NOTICE` and `CITATION.cff`
-attribution files, and one comment in an example.
-
-**Identity, target project and image paths.**
-
-```
-grep -rn platform-factory-ref .
-```
-
-`platform-factory-ref` is the Google Cloud project id.
-`crossplane/platform/environment.yaml` is the obvious one — it holds the
-project id, the VPC path and the registry bases, and it is the file the
-Compositions read. Six more files outside it hold the project id as a live
-value of their own, in three groups:
-
-- `apps/crossplane.yaml`, `apps/kyverno.yaml` and
-  `crossplane/providers/image-config.yaml` are the Artifact Registry paths
-  images are pulled through. These break **first**, at install, before any
-  provider authenticates to Google Cloud.
-- `crossplane/platform/provider-config.yaml` and
-  `crossplane/providers/runtime-configs.yaml` are the target project and the
-  Workload Identity annotation binding each provider's Kubernetes service
-  account to the Google service account. A wrong value here is an auth
-  failure, or a write that lands in the wrong project.
-- `crossplane/compositions/system/composition.yaml` holds per-key fallbacks
-  for the project and the registry. They exist for offline `crossplane
-  render`, but they fire whenever the key is missing from the environment
-  context — so a missing or unedited EnvironmentConfig renders against this
-  org's project rather than failing.
-
-Every other hit the grep returns, outside those seven files, is a comment or
-prose — the `crossplane/providers/provider-gcp-*.yaml` notes, two commented
-Workload Identity principals in `runtime-configs.yaml`, one commented
-service-account email in `provider-config.yaml`, the two
-`crossplane/compositions/database/` files and this README — so there is
-nothing to chase there.
-
-**`environment.yaml` is the single source only for what a Composition reads.**
-Its own header says so: "The per-environment constants a Composition is not
-allowed to hardcode." The registry overrides in `apps/`, the `ImageConfig`
-mirror rule and the provider identity wiring are outside that pipeline by
-construction — no Composition reads them — so they carry their own copies.
-None of it is templated today; that is deliberate later work, not an
-oversight.
-
-## Order, and why it holds
+## Order
 
 Argo CD applies sync waves lowest first and waits for a wave to be Healthy
-before starting the next. That is used at two levels:
+before it starts the next. Between Applications that only works because
+`platform-bootstrap`'s layer 3 puts the health check for `Application` back
+into Argo CD's config (`layers/3-argocd/argocd.tf`); without it a parent counts
+every child as Healthy.
 
-1. **Between components** — the chain is `crossplane` (0) →
-   `crossplane-providers` (1) → `crossplane-platform` and `kyverno` (2) →
-   `compositions` and `kyverno-policies` (3) → `systems` (4), and every link
-   is the same argument: a wave installs the CRDs the next wave's objects are
-   instances of. Everything under providers is a Crossplane CRD type, so it
-   can't be validated until Crossplane core is running. The
-   `ClusterProviderConfig` in `crossplane-platform` is a kind that ships
-   *inside* a wave-1 provider package (`gcp.m.upbound.io`), and the
-   composition `Function`s there ride the wave-1 `ImageConfig` mirror rule for
-   their own image pulls. The XRDs in `compositions` need those Functions
-   installed before a Composition referencing them can render, and the
-   tenants in `systems` are instances of the XRDs. This gating only works
-   because `3-argocd` restores Argo CD's health check for `Application`
-   resources (removed from the built-ins in Argo CD 1.8, and without it a
-   parent counts an unhealthy child as Healthy). Each child also carries a
-   retry policy as the backstop.
-2. **Inside providers** — `ImageConfig` (wave 0), then `provider-family-gcp`
-   (wave 1), then the service providers (wave 2). The mirror rule has to
-   exist before the first package pull; the family has to be Healthy before
-   the packages that depend on it install. Argo CD's built-in health check
-   for `pkg.crossplane.io/Provider` is what makes "Healthy" mean *installed
-   and running*, not merely *object created*.
+- **Wave 0, `config-connector`.** The operator manifest first, then the
+  `ConfigConnector` object at wave 1 inside the same Application, with the dry
+  run skipped for the one sync where its CRD does not exist yet
+  (`config-connector/configconnector.yaml:28-29`). The Application is Healthy
+  when that object reports healthy, and by then the operator has installed
+  Config Connector's CRDs (`apps/config-connector.yaml:5-8`).
+- **Wave 2, `kyverno`.** Kyverno itself. The next wave's policies are
+  instances of its CRD, so they wait for it (`apps/kyverno-policies.yaml:3-7`).
+- **Wave 3, `kyverno-policies`.** After the engine, because three of the four
+  policies match Config Connector kinds by name and Kyverno can only write a
+  webhook rule for a kind it can resolve. Before the tenants, so the policies
+  are applied before the first tenant namespace exists
+  (`apps/kyverno-policies.yaml:9-16`). Applied is not yet enforcing: see
+  "Healthy is a weak signal" below. `global.crdWatcher: true` makes Kyverno
+  see a new CRD in seconds rather than at its 15-minute resync
+  (`apps/kyverno.yaml:66-78`).
+- **Wave 4, `systems` and `edge`.** The tenants, and the Gateways.
+- **Wave 5, `edge-routes`.** A route renders into a tenant's namespace, so the
+  namespace comes first (`apps/edge-routes.yaml:1-5`).
 
-## The image plane
+Every Application here, and every one the ApplicationSets generate, carries
+a retry block (10 tries, 15 seconds doubling to 5 minutes) as the backstop,
+not the ordering.
 
-ADR-0010: nodes are private and pull images through Artifact Registry
-remote repositories, never from the internet. Three places honor that here:
+## From a tenant file to objects
 
-- **Crossplane core** — `apps/crossplane.yaml` overrides the chart's
-  `image.repository` to the `ghcr-io` remote.
-- **Kyverno** — `apps/kyverno.yaml` sets the chart's `global.image.registry`
-  to the `ghcr-io` remote, which reaches every Kyverno image whose own
-  `registry` is null. The chart's own default is `reg.kyverno.io`.
-- **Packages** — `crossplane/providers/image-config.yaml` is a single
-  `ImageConfig` rewriting the `xpkg.crossplane.io` prefix to the `ghcr-io`
-  remote. Provider manifests keep their canonical upstream names; the
-  rewrite covers them *and* the family dependency they bake in, which
-  Crossplane would otherwise resolve straight from the internet.
-
-Crossplane pulls packages itself — from its own pod, not through kubelet —
-so it needs its own read access to Artifact Registry. `platform-bootstrap`'s
-`0-foundation/iam.tf` grants `artifactregistry.reader` to the
-`crossplane-system/crossplane` service account via Workload Identity; no
-pull secret exists anywhere.
-
-## Pinned versions
-
-| Component | Version | Verified against | Date |
-|---|---|---|---|
-| Crossplane | 2.3.5 | `crossplane/crossplane` GitHub releases; `charts.crossplane.io/stable` index | 2026-08-27 |
-| provider-upjet-gcp family (`provider-family-gcp`, `-storage`, `-sql`, `-cloudplatform`, `-artifact`, `-dns`) | v3.0.0 | repo release list and v3.0.0 release notes; every package pulled through the `ghcr-io` remote by registry probe | 2026-08-11, 2026-08-27 |
-| composition functions (`function-go-templating`, `function-environment-configs`, `function-auto-ready`) | v0.12.5 / v0.7.5 / v0.6.9 | anonymous manifest fetch against `ghcr.io/crossplane-contrib/*`, which `xpkg.crossplane.io` fronts | 2026-09-16 |
-
-Crossplane 2.4.0 shipped on 2026-08-20; 2.3.5 is the latest patch of the
-minor the v3.0.0 providers were built against (`CROSSPLANE_VERSION = 2.3.4`
-in their Makefile). Bumping either is a PR here, and the M4 dependency-bump
-change class is expected to make exactly this kind of PR.
-
-## Provider identity and platform config
-
-M1 installed the provider packages but gave them no cloud credentials, so
-nothing here could create a real resource. M2 adds that, and the pieces live
-in two places because they answer two different questions.
-
-**Which identity does a provider pod run as?** `crossplane/providers/runtime-configs.yaml`.
-Workload Identity binds a Kubernetes service account to a Google one, and both
-halves name the Kubernetes service account — the IAM binding in
-`platform-bootstrap`'s `0-foundation/iam.tf`, and an
-`iam.gke.io/gcp-service-account` annotation on the service account itself. By
-default Crossplane names a provider's service account after its
-`ProviderRevision`, so every version bump would mint a new name and silently
-break the binding. A `DeploymentRuntimeConfig` per service provider pins it to
-`provider-gcp-<svc>` instead, and each `Provider` manifest points at its own
-with `runtimeConfigRef`. Five providers, five Kubernetes service accounts, one
-Google service account behind them — Crossplane's docs call sharing one name
-across packages a common mistake, and it causes reconcile loops.
-
-Crossplane core keeps the *other* identity flow it has always used: the direct
-federated principal, no Google service account, for pulling packages. Two flows
-in one platform is deliberate; `0-foundation/iam.tf` explains which is which.
-
-**What does a managed resource do with that identity?** `crossplane/platform/`,
-synced by `apps/crossplane-platform.yaml` at wave 2 — after the provider
-packages, because the first file's CRD ships inside one of them.
-
-| File | What it is |
-|---|---|
-| `provider-config.yaml` | One cluster-scoped `ClusterProviderConfig` named `default`, `credentials.source: InjectedIdentity`. Crossplane v2's namespaced managed resources default their `providerConfigRef` to exactly `{kind: ClusterProviderConfig, name: default}`, so this one object serves every tenant namespace with no patch in any Composition — and no per-namespace `ProviderConfig` to compose. |
-| `environment.yaml` | An `EnvironmentConfig` named `platform` holding the per-environment constants: project, region, org domain, git host, the VPC path (`projects/<p>/global/networks/<n>` — the form Cloud SQL's `privateNetwork` wants, which is `layers/1-network`'s `network_path` output, *not* its `network_self_link`), the Artifact Registry base and location, and the `docker-hub` and `ghcr-io` remotes. ADR-0012 §3 resolves a team to `<team>@<orgDomain>` from here, so there is no second file mapping teams to groups. Note the schema: `data` is a top-level field, not `spec.data`. |
-| `functions.yaml` | The three composition functions M2 runs: `function-go-templating` v0.12.5, `function-environment-configs` v0.7.5, `function-auto-ready` v0.6.9. Package names stay canonical (`xpkg.crossplane.io/...`) so the existing `ImageConfig` mirror rule covers them exactly as it covers the providers. `function-patch-and-transform` is deliberately not installed. |
-| `rbac.yaml` | A `ClusterRole` labelled `rbac.crossplane.io/aggregate-to-crossplane`, granting Crossplane the kinds the Compositions compose that its core role does not cover: namespaces, resource quotas, role bindings, batch jobs, and Argo `AppProject`/`Application`. |
-
-Two things in `rbac.yaml` are worth knowing before reading a Composition.
-Kubernetes will not let anything grant a permission it does not hold itself, so
-creating a `RoleBinding` to a `ClusterRole` means either holding everything that
-role confers or holding the `bind` verb on it by name; this file takes the
-second, narrower route, which doubles as the allow-list of roles the platform
-may ever hand a tenant. And Crossplane aggregates managed-resource and composite
-kinds into its own `crossplane-admin`/`crossplane-edit` roles using its own
-label — *not* Kubernetes' `aggregate-to-admin` — so a team bound only to the
-built-in `admin` role gets nothing on managed resources or claims. Both role
-names are on the `bind` list for that reason.
-
-`function-auto-ready` is pinned to v0.6.9 and not to the numerically higher
-v0.7.0: the maintainers returned to the 0.6 line after v0.7.0 and shipped three
-security-only releases there that v0.7.0 does not carry, and v0.7.0's two new
-features are unused here. Tags verified by anonymous manifest fetch against
-`ghcr.io/crossplane-contrib/*` on 2026-09-16.
-
-
-## The System XR
-
-`crossplane/compositions/system/` is the first half of the paved road, and the
-whole of claim C-05: **onboarding a tenant is one file.** That file lives in a
-different repo — `github.com/platform-factory/systems`, one YAML per tenant —
-and it says five things:
+A tenant, called a `System` in the files and below, is one file in the
+[`systems`](https://github.com/platform-factory/systems) repo. This is
+`tenants/svc-hello.yaml` without its comments:
 
 ```yaml
 apiVersion: platform.thecloudgeek.io/v1alpha1
 kind: System
 metadata:
-  name: svc-hello          # = namespace = AppProject = registry repo = GCP service account
+  name: svc-hello
 spec:
   owner:
-    team: payments         # = payments@thecloudgeek.io, by convention
+    team: payments
     repo: platform-factory/svc-hello
   tier: standard
   securityTier: internal
   size: S
 ```
 
-Nothing there names a Kubernetes or GCP resource. That is ADR-0012 §6: the
-schema speaks intent, the Composition holds the mechanism, and the schema is
-where a mistake gets caught — a bad name, an unknown size, a team name that
-is not a legal group local part all fail at `kubectl apply` with the field
-named, before anything is created.
+`apps/systems.yaml` is an ApplicationSet with a git-files generator on
+`tenants/*.yaml` (line 58). For each file it makes an Application named
+`<name>-system`, in the platform's Argo CD project, that renders
+`charts/system` with three value files (lines 86-89). The file is read as
+values; nothing applies it as an object.
 
-From those five fields the Composition builds sixteen objects in three places:
+`charts/system` turns that file into 17 objects: the namespace with
+its Pod Security labels, two NetworkPolicies (default deny, and the
+platform's allow list), a ResourceQuota from the size class, the team's
+`admin` RoleBinding, the System's ServiceAccount, the seed Job's ServiceAccount,
+Role and RoleBinding, a ConfigMap of facts, the tenant's AppProject and two
+Applications in `argocd`, and four Config Connector objects (a Google service
+account, an Artifact Registry repository, and two IAM members: Workload
+Identity for the app and registry writer for the team). The table, and what
+each object is for, is in `charts/system/README.md`.
 
-| Where | What | Why |
-|---|---|---|
-| The tenant's namespace | `Namespace`, `ResourceQuota`, two `RoleBinding`s, `ServiceAccount`, `ConfigMap` | the workload's home, its size class, its team's access, and its cloud identity |
-| `argocd` | `AppProject`, `Application` | the tenant may sync its own repo's `k8s/` directory, into its own namespace, and nothing else |
-| Google Cloud | a service account, a Workload Identity binding, four project IAM members, an Artifact Registry repository, and a repository IAM member | the System's identity, its database access, and somewhere to push images |
+The tenant's two Applications:
 
-Seven things are worth knowing before reading the Composition.
+- `<name>`: the service repo's `k8s/` directory, under the tenant's own
+  AppProject (`charts/system/templates/argocd.yaml:97-124`).
+- `<name>-claims`: the service repo's `claims.yaml`, rendered by
+  `charts/claims` in the platform's project (`argocd.yaml:126-175`).
 
-**A System is Cluster-scoped, and that is not cosmetic.** A cluster-scoped XR
-may compose namespaced objects in *any* namespace; a namespaced one is confined
-to its own. That is the only reason a single recipe can put an `AppProject` into
-`argocd` and a `RoleBinding` into the tenant's namespace. It is also honest: a
-System *creates* the namespace, so it cannot live inside one.
+`charts/system/values.schema.json` checks the merged values and is closed at
+every level. It refuses names that would collide with the platform's own: a
+name ending `-system` or `-claims`, platform and GKE namespaces, platform
+Application names, and the Google service accounts and registries the
+platform's Terraform creates (`charts/system/README.md` lists them).
 
-**The Composition emits the `Namespace` first and everything else on the next
-pass, and that ordering gate is not optional.** Crossplane applies composed
-resources in map order and stops at the *first* apply error. Everything below
-the `Namespace` either lives in it or grants on it, so on the very first System
-(live, 2026-09-16) every reconcile died on a different namespaced object —
-`namespaces svc-hello not found`, first on `gsa`, then on `registry-writer` —
-until the `Namespace` happened to be applied first. The template now renders
-only the `Namespace` until it observes it, and renders the rest on the
-reconcile that observation triggers: **two deterministic passes instead of N
-probabilistic ones.** `crossplane render` shows 2 objects before the namespace
-is observed and 17 after — the XR itself plus the sixteen above. It is the same shape the Database Composition uses to
-hold back its `GRANT` Job. The second tenant, onboarded after the fix, composed
-with no ordering error at all.
+## From a claims file to Config Connector resources
 
-**The team is a field, and it binds in six places, not four.** ADR-0012 §4
-lists four: the `RoleBinding` subjects (there are two bindings, see below), the
-`AppProject` role, the `team` label, and the registry IAM member. ADR-0013 §5
-added two more after the fact — the project IAM members granting
-`roles/cloudsql.client` and `roles/cloudsql.instanceUser`, which are what let a
-human log into their own database as themselves. The two ADRs disagree on the
-count and ADR-0013 is the newer decision; that belongs in the M2 build log as an
-ADR-0012 erratum. `systems/README.md` and the Composition's header carry the
-same six-item list so C-06 is measured against one enumeration. A seventh
-carrier exists and is not a grant: the `platform-system` ConfigMap's `group`
-key, a derived copy that updates in place. C-06's predicted "re-created" column
-is three entries — the three IAM members, because changing `member` on an
-`IdentifierFromProvider` resource is a replacement rather than an update — and
-everything else updates in place. That prediction is written into the
-Composition's header, before the run.
-
-**Measured live on 2026-09-16, and the prediction was right about *which*
-three and wrong about *how*.** The three IAM members kept their object names,
-so upjet — the code generator that wraps the Terraform GCP provider as a
-Crossplane provider, which is what `provider-upjet-gcp` is — was asked to change
-`member` in place, and refused: `async update
-failed: refuse to update the external resource because the following update
-requires replacing it`. upjet does not perform replacements, and a managed
-resource's `Ready` condition is not re-evaluated by a failed update, so each of
-the three stayed `Ready=True` from its original creation while only `Synced`
-went False. The `System` reported `Ready=True` throughout with the cloud
-grants still naming the old team: **the platform exposed no signal that
-anything had failed.** The fix (PR #6) puts the team into the object *name* and
-composition-resource-name of those three, so a move composes three new members
-and Crossplane garbage-collects the three old ones. "Re-created" is now literal
-and the count is still three. What that fix does not do is repair the three
-members that were already mid-failure — see **Status**.
-
-One signal against that design showed up in the same run: Crossplane's watch
-circuit breaker opened on the project IAM members (`Too many watch events from
-ProjectIAMMember … Allowing events periodically`, `Responsive=False`). It was
-transient and self-healed, but the fix above makes IAM-member churn larger, not
-smaller — every team move now composes three new objects and garbage-collects
-three old ones.
-
-**The team gets two ClusterRoles, and the second one is the surprising part.**
-Crossplane aggregates managed-resource and composite kinds into its own
-`crossplane-edit` role using its own label — *not* Kubernetes'
-`aggregate-to-admin` — so a team bound only to the built-in `admin` role could
-not create the very `Database` claim the paved road exists to offer. Binding
-`crossplane-edit` as well fixes that and, in doing so, hands the team verbs `*`
-on every managed resource in its own namespace. `deny-raw-managed-resources`
-covers the half of that which matters most — hand-creating a cloud resource the
-platform never sees — but it matches `CREATE` only, so patching or deleting a
-*composed* managed resource is still reachable by the namespace's own team.
-Crossplane restores it on the next reconcile; the case worth naming is patching
-`managementPolicies` on a durable resource before deleting it. The narrower
-design (a purpose-built `Role` over `databases` alone, instead of
-`crossplane-edit`) needs `roles` added to `rbac.yaml` and is an M3 change; the
-Composition's own comment records it so nobody has to rediscover it.
-
-**Four composed objects are marked ready explicitly, and without that the
-System would never go Ready.** Crossplane marks an XR Ready only when every
-composed resource is ready, and "unspecified" counts as not ready.
-`function-auto-ready` has no health check for `ResourceQuota`, `RoleBinding`,
-`AppProject` or `Application`, and none of them publishes a `Ready` condition —
-so each carries `gotemplating.fn.crossplane.io/ready: "True"`. The Argo
-`Application` is deliberately *not* gated on Argo's own health: a tenant whose
-repo has no `k8s/` directory yet would otherwise hang its System forever, and
-C-05 onboards exactly such a tenant.
-
-**What the platform never deletes.** Pruning a tenant's file removes the
-namespace, the RBAC, the Argo project and the Google service account. It does
-not remove the Artifact Registry repository: that is composed with management
-policies that omit `Delete` (ADR-0015 §1), and it is deleted only by a human
-following ADR-0015 §5's runbook. A mistaken `git rm` costs a rebuildable
-namespace, never images or data.
-
-One manual prerequisite the platform does not hide, and it is a **hard**
-prerequisite rather than a graceful degradation: the Google Group
-`<team>@thecloudgeek.io` must exist and be nested under
-`gke-security-groups@thecloudgeek.io` before the first `System` syncs. Creating
-groups is a Workspace-admin task (ADR-0012 §3). The Kubernetes half is settled —
-a `RoleBinding` naming a group nobody belongs to is accepted and inert.
-
-The Google Cloud half was exercised on 2026-09-16 **with the groups already
-created**, which is the supported order and also the reason the interesting
-question is still open. With `payments@` and `checkout@` existing and nested
-under `gke-security-groups@`, the per-System Google service account and all
-four `ProjectIAMMember`s — including the two naming
-`group:<team>@thecloudgeek.io` — reported `Synced=True` on the first reconcile
-[C]. So the happy path is confirmed. What is still **not verified** is the
-failure path: nothing in the run asked `setIamPolicy` to accept a principal
-email that does not resolve, so "the group is a hard prerequisite" remains the
-instruction rather than a measured consequence. Do not read the green first
-cycle as having settled it.
-
-`crossplane/compositions/system/example.yaml` is the same tenant as a
-standalone file for `crossplane render`. It is **excluded from the sync** by
-`apps/compositions.yaml`; applying it would create a second `svc-hello` System
-competing with the one the `systems` repo owns.
-
-## The Database XR
-
-`crossplane/compositions/database/` is the second half of the paved road: a
-service team writes six lines of YAML in its own repo and gets a private
-Postgres its application logs into **as itself, with no password anywhere**.
-
-The claim lives in the service repo's `k8s/` directory — it already does, at
-`svc-hello/k8s/database.yaml` — and reaches the cluster through the System's
-Argo CD `Application`. The tenant `AppProject` deliberately leaves
-`platform.thecloudgeek.io` off its `namespaceResourceBlacklist` for exactly
-that reason; the kind a tenant must *not* mint, `System`, is cluster-scoped and
-is already denied by the absent `clusterResourceWhitelist`, and how many claims
-a namespace may hold is `database-claim-budget`'s job rather than Argo's.
+A service asks for a database in a `claims.yaml` at the root of its own repo:
 
 ```yaml
-apiVersion: platform.thecloudgeek.io/v1alpha1
-kind: Database
-metadata:
-  name: main
-  namespace: svc-hello     # the namespace IS the System (ADR-0012)
-spec:
-  engine: POSTGRES_16
-  region: us-central1
-  size: S
+databases:
+  main:
+    engine: POSTGRES_16
+    region: us-central1
+    size: S
+    tier: standard
+    backups: true
 ```
 
-No project, no VPC, no machine type, no instance name, no user, no password,
-no team. The namespace carries the ownership answer, so the Composition
-derives the Cloud SQL instance (`svc-hello-main`), the database (`app`) and
-the IAM database user (`svc-hello@platform-factory-ref.iam`) from the
-namespace and the claim name alone.
+The `<name>-claims` Application renders `charts/claims` with that file as its
+only value file. Everything else, the platform writes into the Application's
+`helm.valuesObject`: `system` (name, team, tier) and every key of
+`environment` (`charts/system/templates/argocd.yaml:153-167`). A
+`valuesObject` outranks every value file, so a `claims.yaml` that sets
+`system.tier` or `environment.projectID` changes nothing. Every name the
+chart builds comes from the release namespace, which Argo CD sets from the
+Application's destination, and `charts/claims/templates/guard.yaml` refuses
+to render if `system.name` differs from it.
 
-**The credential is an identity, not a secret (ADR-0013).** The Composition
-creates a Cloud SQL `User` of `type: CLOUD_IAM_SERVICE_ACCOUNT` for the
-System's Google service account — a Postgres role with no password at all.
-The application's pod runs the Cloud SQL Auth Proxy as a sidecar with
-`--auto-iam-authn`, which mints a token from the pod's own identity and hands
-the app a plaintext socket on `127.0.0.1:5432`. The token expires in an hour,
-so "managed rotation" is delivered by construction rather than by a rotation
-job.
+`charts/claims/values.schema.json` is the boundary between a tenant and the
+platform. Every level is closed, so an unknown key is refused rather than
+ignored. A System may have at most two databases; the name is lowercase
+letters and digits; engine, region and size are enums; size L needs
+`tier: critical` on the claim and a critical System; only size S may turn
+backups off. Review a change to this schema as policy.
 
-That path was proven end to end on 2026-09-16 — a probe pod wrote a row and
-read it back through an identity that was never handed a password, with no
-Secret mounted in the application pod [C] — but it does **not** come up on its
-own today, and the reason is a provider bug.
+One claim renders ten objects: a `SQLInstance`, `SQLDatabase` and `SQLUser`
+(the user is the System's Google service account, so the app logs in with no
+password), four `IAMPolicyMember`s conditioned on the one instance, a
+`ConfigMap` of connection values, a seed Job and a GRANT Job. The instance,
+database and user, and the System's registry, are durable: they carry
+`cnrm.cloud.google.com/deletion-policy: abandon` from their first sync, so
+when Argo CD prunes one, Config Connector lets go of the cloud resource
+instead of deleting it. `charts/claims/README.md` has the names, the Jobs,
+and what to do after a rebuild.
 
-**provider-upjet-gcp v3.0.0 cannot create a passwordless `sql User`
-(crossplane-contrib/provider-upjet-gcp issue #1000, open).** The managed
-resource fails with `async create failed: recovered from panic: not a string`.
-A maintainer root-caused it on 2026-09-14: v3.0.0 strips `password_wo` from the
-runtime schema, so *every* passwordless `sql.User` create panics — and a
-`CLOUD_IAM_SERVICE_ACCOUNT` user is by definition passwordless. This
-Composition's whole credential story depends on exactly that kind. There is no
-Composition-side workaround: supplying a password instead was probed and Cloud
-SQL answers `HTTPError 400: Invalid request: Cloud IAM password cannot be set
-in the database.` Until a fixed provider ships, **every new database costs one
-manual command**, run out of band so that the provider's `Observe` path adopts
-the user it did not create:
+## From a route file to an HTTPRoute
 
-```
-gcloud sql users create <system>@<project>.iam \
-  --instance=<system>-<claim> --type=CLOUD_IAM_SERVICE_ACCOUNT
-```
+A route is one file in [`edge-config`](https://github.com/platform-factory/edge-config),
+`<exposure>/<system>/<route>.yaml`, with `host`, `service`, `port` and
+optionally `path`. There is no exposure field: the folder, `external/` or
+`internal/`, says how exposed it is.
 
-On the first run that was
-`gcloud sql users create svc-hello@platform-factory-ref.iam --instance=svc-hello-main --type=CLOUD_IAM_SERVICE_ACCOUNT`
-at 17:10:44; the user was adopted `Ready` 38 seconds later, the `GRANT` Job ran
-17:11:22→17:11:42, and the application pod went Ready at 17:11:51. Before the
-user existed the app log read `FATAL: password authentication failed for user
-"svc-hello@platform-factory-ref.iam"`, which is the symptom to recognise. The
-managed resource sat failing from 17:08:17 to 17:10:44 — that whole window is
-the managed resource sitting failed while waiting for a human to run that
-command, and it is counted as a manual intervention against
-C-02 and C-07(a). A provider version bump is precisely the change class M4 is
-built around.
+`apps/edge-routes.yaml` holds one ApplicationSet per folder (lines 76-145 and
+147-216). Each makes an Application per file, named
+`edge-<exposure>-<system>-<route>`, under the platform's `edge` AppProject,
+which may write an `HTTPRoute` and a `GCPBackendPolicy` and nothing else
+(lines 70-74). The ApplicationSet writes `platform.exposure`, `.system` and
+`.route` from the file's path into `helm.valuesObject` (lines 123-127 and
+194-198), so the file cannot set them, and moving a file from `internal/` to
+`external/` is one `git mv`.
 
-**One password still exists, and it is honest about why.** Cloud SQL creates
-an IAM database user with no privileges on anything, and only a privileged
-Postgres role can `GRANT` them — on a fresh instance that means the built-in
-`postgres` superuser with a password. So the Composition generates one, keeps
-it in the Secret `<claim>-admin` in the team's own namespace, and spends it in
-exactly one place: a `Job` named `<claim>-grant-<hash>` that runs `psql` over
-the instance's private IP and grants the IAM user its privileges. Nothing on
-the golden path mounts that Secret. It is break-glass, and the hash in the
-Job's name means a change to what is granted produces a new Job rather than an
-attempt to patch an immutable PodSpec.
+`charts/route` renders an `HTTPRoute` attached to Gateway `external` or
+`internal` in namespace `edge`, with hostname `<host>.<zone>`, and for an
+external route a `GCPBackendPolicy` naming the Cloud Armor policy
+`edge-external`. `charts/route/templates/guard.yaml` refuses a render into a
+namespace other than the folder's System, or into `edge`. The Gateways come
+from `edge/templates/gateways.yaml`, and only a namespace carrying the System
+label may attach a route to them.
 
-That Job asks the *application's* identity first. It runs as the System's
-service account, takes a token from the GKE metadata server, and checks
-whether the IAM user already holds `CREATE` on schema `public`; only if the
-answer is no does it spend the admin password. That ordering is what lets a
-claim survive a cluster rebuild, because the password in a rebuilt cluster's
-Secret is **not** the one Cloud SQL holds: the Secret dies with the cluster,
-the Composition mints a new one, and the provider only ever sends
-`root_password` at instance create (upjet injects the Secret's current value
-into both the Terraform state and the config, so the diff is always empty).
-Grants live in Postgres, which is durable, so on cycle 2 the check answers yes
-and the Job completes without touching the password. The Composition's header
-carries the code references, the one-command recovery for a developer who
-needs the break-glass path, and the real fix: a seed held in
-`platform-bootstrap` layer 3, whose Terraform state outlives the cluster.
+Removing a route file removes its `HTTPRoute`. That is deliberate: these two
+ApplicationSets do not carry the tenant guards below
+(`apps/edge-routes.yaml:19-32`).
 
-That Job is also what makes readiness mean something. `function-auto-ready`
-has a real health check for `batch/v1 Job` — ready only on `Complete=True` —
-so the XR reports `Ready` when the application can actually log in, not merely
-when an instance exists. That is what C-07(a) times. It is rendered only once
-the instance, the `app` database *and* the IAM user are all Ready, so it never
-runs against a database or a role that does not exist yet; and once it exists
-it is never withdrawn from desired state, because a completed Job
-garbage-collected by a flicker in observed state would take the evidence and
-the readiness with it.
+## What the Kyverno policies refuse
 
-**What the team reads.** `status` carries `connectionName`, `privateIp`,
-`databaseName`, `iamUser` and `adminSecret`, and the same four connection
-values are written to a ConfigMap `<claim>-connection` in the namespace so a
-Deployment can consume them without reading the XR.
+All four are `kyverno.io/v1` `ClusterPolicy`, validate-only, judged at
+admission only (`background: false`), with `failurePolicy: Fail`. A "tenant
+namespace" is one that carries the label `platform.thecloudgeek.io/system`,
+which `charts/system` puts on every namespace it creates.
 
-**Durability, three locks deep (ADR-0015).** The instance and the database are
-composed with `managementPolicies: [Observe, Create, Update, LateInitialize]`
-— Crossplane will never issue a delete — plus, on the instance,
-`deletionProtection` on the Terraform side and
-`settings.deletionProtectionEnabled` on the Cloud SQL side. A `sql Database`
-has neither field, so its second lock is the provider-side
-`forProvider.deletionPolicy: ABANDON`: "stop managing it, do not drop it."
-Note there is no Crossplane `deletionPolicy: Orphan` to reach for: Crossplane v2's
-namespaced managed resources do not have that field, only the cluster-scoped
-variants do, so `managementPolicies` is how durability is spelled. The
-external name is deterministic (`<system>-<claim>`), which is the entire
-mechanism by which a cluster rebuild *adopts* the existing instance instead of
-creating a second empty one.
-
-**Three things a reader should not mistake for oversights.** The first two are
-known deferrals, named here rather than discovered later.
-
-- **No `CLOUD_IAM_GROUP` user — human access is deferred within M2.** ADR-0013
-  §5 gives humans the same IAM door as the application, via a Cloud SQL user
-  for the owning team's group. It is deferred *within* M2 and the
-  Composition's header says so at the top. The reason is scope, not
-  capability: the team label lives on the namespace, and a Composition can read
-  a resource it did not compose, so the lookup is about eight lines plus one
-  RBAC rule. Until it lands, a human uses the break-glass Secret — which is
-  exactly the shared credential ADR-0013 set out to remove, and therefore worth
-  closing. Nothing in the 2026-09-16 run changed this; it was not built.
-- **The break-glass password is wrong after a cluster rebuild, and that gap is
-  known.** The `<claim>-admin` Secret dies with the cluster, the Composition
-  mints a new random password, and the provider only ever sends `root_password`
-  at instance create — so from cycle 2 on, the Secret and the real `postgres`
-  password disagree. The golden path is unaffected (the `GRANT` Job asks the
-  application's IAM identity first and only spends the password when the grant
-  is genuinely missing), so C-02's zero-intervention bar is not at risk. What
-  is broken is the break-glass path itself, and recovery is one human command,
-  `gcloud sql users set-password postgres --instance=<instance>`. The real fix
-  is a seed held in `platform-bootstrap` layer 3, whose Terraform state
-  outlives the cluster; the Composition's header carries the code references
-  and the reasoning. Not built in M2.
-- **`edition: ENTERPRISE` is load-bearing.** The Cloud SQL API defaults
-  PostgreSQL 16+ to `ENTERPRISE_PLUS`, which accepts only `db-perf-optimized-*`
-  machine types. Every size class here is shared-core or custom, so omitting
-  the edition fails every create with `Invalid Tier (...) for
-  (ENTERPRISE_PLUS) Edition`.
-
-**Prerequisite outside this repo.** A private-IP instance needs Private
-Services Access — an allocated range and a service-networking peering on the
-VPC — from `platform-bootstrap`'s `layers/1-network`. Without it the
-Composition renders fine and the instance sits in a `NETWORK_NOT_PEERED` loop,
-so that is the first place to look when an instance never gets an IP.
-
-**Checked before merge.** ADR-0014's first gate runs with no cluster:
-
-```
-crossplane resource validate crossplane/compositions/database/xrd.yaml <claim>.yaml
-```
-
-which evaluates the schema's enums *and* its CEL rules, and rejects unknown
-fields. A claim asking for `region: eu-west1` is told which regions exist; a
-claim asking for `size: L` without `tier: critical` gets the rule's own
-sentence; a claim inventing `machineType:` is told the field does not exist.
-
-Run for real on 2026-09-16 with `crossplane` v2.5.0, offline, against the three
-deliberately-bad claims kept in `svc-hello/docs/c07-denials/`: `Total 3
-resources: 0 missing schemas, 0 success cases, 3 failure cases`, and the three
-messages are the same sentences the API server prints, prefixed `[x] schema
-validation error …` and `[x] CEL validation error …` [C]. The gate really is
-the same gate offline and at admission, which is the whole of ADR-0014's "the
-schema denies first".
-
-## Kyverno
-
-Kyverno arrives in M2 as `apps/kyverno.yaml` (wave 2, the vendored chart in
-`charts/kyverno`) and `apps/kyverno-policies.yaml` (wave 3, the policies in
-`kyverno/policies/`).
-
-**It is validate-only, and that is a decision, not a starting point.** No
-mutating policy exists here and none should: a mutation rewrites an object
-after Argo CD applied it, so Argo's next diff sees a cluster that no longer
-matches git and reports drift forever. Validate-only keeps "OutOfSync" meaning
-what it says (ADR-0014).
-
-What validate-only did **not** buy is freedom from `ServerSideDiff`, and that
-sentence used to be in this README. On the first bring-up (2026-09-16) both
-Kyverno Applications sat permanently `OutOfSync` with nothing actually
-different, for three separate reasons, none of them a mutation: Kyverno
-defaults the deprecated spec-level `validationFailureAction` to `Audit` and
-shows it in `kubectl get clusterpolicy` next to rules that say `Enforce`; it
-defaults `skipBackgroundRequests`, `allowExistingViolations` and
-`apiCall.method` *inside* `rules[]`, where even `ServerSideDiff` cannot
-attribute a default to the API server; and the chart renders empty
-`labels: {}` / `annotations: {}` maps on its CRDs, which the API server drops.
-That is not cosmetic — `cycle.sh` gates a rebuild on *every* Application being
-Synced, so permanent drift here would fail every future C-02 cycle. The fix is
-all three at once: the spec-level `validationFailureAction` stated explicitly
-(PR #4), `ServerSideDiff=true` on both Applications (PR #5), and the defaulted
-rule fields written out with two CRD pointers ignored (PR #7). Verify
-then passed with 111 seconds to spare.
-
-**It is also the last gate, not the first.** ADR-0014's order is: the XRD
-schema says no to everything it can express — `enum`, `pattern`, CEL — because
-that is free, checked offline in CI by `crossplane resource validate`, and
-produces the clearest message. Kyverno is only for the three things a schema
-cannot say (ADR-0014 §3). The third — the metadata-spine pre-check — is
-deferred to M3 and needs no install beyond the one already here. The other
-two are policies today, one per file:
-
-| Policy | What a schema cannot say |
+| Policy | What it refuses (in a tenant namespace, unless the row says otherwise) |
 |---|---|
-| `deny-raw-managed-resources` | "only Crossplane creates these" — a rule about *who is asking*, not about the object |
-| `database-claim-budget` | "at most two per namespace" — a rule about *the other objects*, not this one |
+| `deny-raw-cloud-resources` | a create, update or delete of any `sql`, `iam` or `artifactregistry` Config Connector object, by anyone except Argo CD's application controller, Config Connector's two writers and the garbage collector (and, for a delete, the namespace controller) |
+| `keep-abandon-annotation` | in every namespace and for every identity: an update that removes or changes `deletion-policy: abandon` on a Cloud SQL instance, database, user or Artifact Registry repository that has it |
+| `deny-edge-objects` | a Service of type LoadBalancer or NodePort, from anyone; an Ingress, any Gateway API object or the listed GKE gateway policy kinds, from anyone but Argo CD's application controller (and the garbage collector, and on delete the namespace controller) |
+| `require-system-label` | a cloud object or route object whose `platform.thecloudgeek.io/system` label is missing or does not equal the namespace's name |
 
-**`deny-raw-managed-resources` enumerates the provider API groups, one line
-per installed provider, and a wildcard group cannot replace that list.** This
-is the single most expensive thing the live run found, and it is worth
-understanding the mechanism rather than the rule. A Kyverno kind selector is
-written `group/version/kind`, and Kyverno *does* wildcard-match the group
-segment when it evaluates a policy — but before any of that, Kyverno has to
-register a `ValidatingWebhookConfiguration` with the API server, and it writes
-the group segment into that webhook's `apiGroups` **verbatim**. The API server
-does not glob `apiGroups`; only a lone `*` is special there. So
-`*.gcp.m.upbound.io/*/*` registered the literal string `*.gcp.m.upbound.io`,
-matched nothing at all, and the policy was never consulted: a raw
-`DatabaseInstance` applied by hand in a tenant namespace on 2026-09-16 was
-**admitted, and created a real Cloud SQL instance**. A concrete group with
-wildcard version and kind (`sql.gcp.m.upbound.io/*/*`) *is* expanded properly —
-probed live, `groups=[sql.gcp.m.upbound.io] versions=[*] resources=[*]`. So
-both rules now list the five installed provider groups explicitly, one per
-provider package in `crossplane/providers/` that serves managed resources —
-the family provider's own config group `gcp.m.upbound.io` is deliberately not
-matched — for both the namespaced
-(`*.gcp.m.upbound.io`) and legacy cluster-scoped (`*.gcp.upbound.io`)
-families — ten concrete groups on the webhook. After the fix the same hand-run
-test is denied with the policy's own sentence, and Crossplane's composed
-resources still pass, which the second tenant demonstrated by composing
-cleanly afterwards. [C] 2026-09-16
+For the cloud and route kinds the git path needs no Kyverno rule of its own:
+the tenant's AppProject already refuses them from the tenant's repo (see the
+deny list below), and Kyverno covers `kubectl`, where a team holds the
+built-in `admin` role and Config Connector's `cnrm-admin` role aggregates
+into it (`kyverno/policies/deny-raw-cloud-resources.yaml:4-11`). The Service
+rule is the exception: an AppProject cannot filter on a Service's type, so
+that rule exempts nobody and is the only wall on both paths
+(`kyverno/policies/deny-edge-objects.yaml:8-16`).
 
-**Adding a provider now means adding a line to those two lists.** That is the
-coupling the wildcard was meant to avoid, kept explicit instead of silently
-absent. It also changes the migration note further down: the enumeration that
-`kyverno/policies/deny-raw-managed-resources.yaml` treats as the cost of moving
-to `ValidatingPolicy` has already been paid here.
+Four things worth knowing before you trust a denial:
 
-`database-claim-budget` counts existing claims through an `apiCall`, which
-needs a read grant Kyverno does not ship with; `database-claim-budget-rbac.yaml`
-is that grant, and it sits next to the policy because without it the policy
-fails silently open rather than loudly.
+- **Validate-only is a decision.** A mutating policy would rewrite an object
+  after Argo CD applied it, and Argo CD would report drift for ever
+  (`apps/kyverno.yaml:8-12`).
+- **The groups are named one by one.** A wildcard group in a Kyverno kind
+  selector is written into the webhook as it stands and matches nothing. The
+  M2 build found that when a Cloud SQL instance made by hand was admitted.
+  Adding a Config Connector service is therefore an order across two repos:
+  its group here first, then its permission in `platform-roles`
+  (`deny-raw-cloud-resources.yaml:21-28`).
+- **A deny with no conditions needs `allowExistingViolations: false`.** With
+  Kyverno's default, an update to an object the rule would already have
+  refused is let through, and a deny with no conditions refuses every
+  object, so every update passed. A rehearsal on 2026-10-06 admitted a
+  `kubectl` edit of a database that way
+  (`kyverno/policies/deny-raw-cloud-resources.yaml:112-119`); check 9 of
+  `scripts/check_charts.py` holds every such rule to it.
+- **Healthy is a weak signal.** Argo CD v3.4.6 has no health check for
+  `ClusterPolicy`, so `kyverno-policies` is Healthy once the objects exist,
+  not once their rules are on a webhook. A rule for a kind the cluster does
+  not serve yet is a warning and enforces nothing. Check with `kubectl get
+  cpol` (`apps/kyverno-policies.yaml:23-51`).
 
-The two differ in `failurePolicy` on purpose. The reality gate is `Fail`, so
-a Kyverno outage blocks managed-resource creation — the ADR's "and nothing
-else" is what scopes the blast radius to two API groups. The budget is
-`Ignore`, because a cost guardrail should not wedge every tenant's deploys
-when the policy engine is down.
+Removing Kyverno takes two steps. Kyverno creates its webhook configurations
+at run time, so they are not in git and Argo CD will not prune them. Delete
+the Application, then delete the `kyverno-*-webhook-cfg` objects; left
+behind, the `Fail` webhook blocks every write of a gated Config Connector kind
+(`apps/kyverno.yaml:110-131`).
 
-Images: chart 3.9.2's default registry is `reg.kyverno.io`, which is not one of
-the five Artifact Registry remotes, so `apps/kyverno.yaml` overrides it to the
-`ghcr-io` remote. One key covers every image that actually runs. Two others
-(`webhooksCleanup`, `test`) pin `ghcr.io` literally and out-rank
-`global.image.registry`, but they are deliberately *not* overridden: both
-belong to Helm hooks — `pre-delete` and `test` — that Argo CD 3.4.6 does not
-implement, so neither image is ever pulled. `webhooksCleanup` is switched off
-for the same reason, and its absence has a consequence worth knowing: Kyverno
-creates its webhook configurations at runtime, so they are not in git, Argo CD
-will not prune them, and **removing Kyverno means deleting this Application
-and then deleting the `kyverno-*-webhook-cfg` objects by hand.** Skipping the
-second step leaves `validate.kyverno.svc-fail` in place at `failurePolicy:
-Fail` with nothing behind it, which blocks every managed-resource create in
-the cluster. The full reasoning and the commands are in `apps/kyverno.yaml`.
+## Guards worth copying
 
-Two more things a reader should not have to discover the hard way. **Healthy
-is a weak signal here:** Argo CD 3.4.6 ships no health check for
-`kyverno.io/ClusterPolicy`, so the wave-3 Application reports Healthy once the
-objects exist, not once their rules are registered on a webhook — `kubectl get
-cpol` is the check to run before trusting a denial test — and on 2026-09-16
-that was not a hypothetical: the wave-3 Application was Healthy for the whole
-window in which the reality gate matched nothing. And both policies use
-`kyverno.io/v1 ClusterPolicy`, a group upstream has marked deprecated. The
-remaining blocker on the successor `ValidatingPolicy` is `database-claim-budget`'s
-`apiCall` context, which it has no equivalent for; the "partial-wildcard API
-groups" half of that argument died with the finding above, because the
-enumeration is now written out here anyway. The migration trigger is recorded
-in `kyverno/policies/deny-raw-managed-resources.yaml` and `charts/README.md`.
+**A deleted file deletes no tenant**
+([ADR-0019](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/adr/0019-a-file-change-deletes-no-tenant-by-itself.md)
+§1; the other ADRs cited here are in the same
+[folder](https://github.com/platform-factory/platform-factory-concept/tree/main/docs/adr)).
+The `systems` ApplicationSet owns every tenant's Application, and each of those owns a
+namespace. Four settings make a merge that removes or renames
+`apps/systems.yaml`, or renames `tenants/` in the systems repo, delete
+nothing:
 
-## Adding a component
+1. `applicationsSync: create-update`: it never deletes an Application
+   (`apps/systems.yaml:60`). Offboarding is a pull request, then a person's
+   `argocd app delete` (`charts/system/README.md`, "Removing a System").
+2. `Prune=false,Delete=false` on the ApplicationSet itself, so the root
+   neither prunes nor deletes it (`apps/systems.yaml:41`).
+3. Its own resources finalizer, so a background `kubectl delete` of it leaves
+   every Application in place (`apps/systems.yaml:42-43`).
+4. `Prune=false` on each tenant Namespace, so a chart change that stopped
+   rendering it cannot delete it (`charts/system/templates/namespace.yaml:51`).
 
-1. Put its manifests (or a vendored chart) in a directory named for it.
-2. Add one Application in `apps/` pointing at that directory, with a sync
-   wave that places it after anything whose CRDs it needs.
-3. If it pulls images, route them through an Artifact Registry remote; add
-   the upstream to `platform-bootstrap`'s `0-foundation/registry.tf` if no
-   existing remote covers it.
+Also: `goTemplateOptions: ["missingkey=error"]` (`apps/systems.yaml:49`), so
+one malformed tenant file stops generation and, with `create-update`,
+changes and deletes nothing. `scripts/check_charts.py` fails if any of the
+four goes missing (checks 6 and 8).
 
-## Not here yet
+What the four do not cover: `metadata.name` edited inside a tenant file
+while the file keeps its name. The old tenant's Application then renders the
+new name and prunes the old tenant's Applications, AppProject and Config
+Connector objects; the Namespace stays. A local rehearsal on 2026-10-27
+observed it
+([M2b build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2b-engine-swap.md),
+case (x)). The `systems` repo's check refuses that edit (`name-matches-file`)
+but no passing check is required there, and the issue is open here as
+`platform-config#34`.
 
-External Secrets Operator, external-dns, and the Gateway are M3 work.
+**The platform's facts come last.** Helm lets the last value file win. The
+tenant ApplicationSet passes the tenant file, then `systems/retired.yaml`,
+then `environments/reference.yaml` (`apps/systems.yaml:86-89`), and the route
+ApplicationSets pass the route file, then the environment
+(`apps/edge-routes.yaml:119-121` and `190-192`). No team file can replace an
+environment fact. Every environment key is read through Helm's `required`
+with no default, so a missing key fails the render and names itself
+(`environments/reference.yaml:14-20`).
 
-The `CLOUD_IAM_GROUP` database user — the path by which a human on the owning
-team logs into Cloud SQL with their own identity rather than the break-glass
-admin password — is deferred within M2 and is documented in the header of
-`crossplane/compositions/database/composition.yaml`. The break-glass password
-itself goes stale on every cluster rebuild, and the durable seed that would fix
-it belongs in `platform-bootstrap` layer 3; neither is built.
+**A retired name stays retired.** The platform finds a System's cloud
+resources again by name, so a new System that took a removed one's name would
+adopt its databases and registry. `charts/system/templates/guard.yaml:14-16`
+refuses a System whose name is on `systems/retired.yaml`. It is a template
+and not a schema rule because JSON Schema cannot compare one value with
+another.
 
-Everything else this section used to list is now written here *and has run*:
-the two XRDs and Compositions, the `System` API, Kyverno, and the
-`ClusterProviderConfig` that gives the providers their GCP identity. This repo
-creates real cloud resources — a `System` composes an Artifact Registry
-repository, a service account and its IAM grants; a `Database` composes a Cloud
-SQL instance — and as of 2026-09-16 it has done so. See **Status** for what the
-first run proved and what it broke.
+**The tenant's AppProject is the wall on the git side**
+(`charts/system/templates/argocd.yaml:16-83`). A tenant's Application may sync
+only from its own repo, only into its own namespace. `clusterResourceWhitelist`
+is absent, which allows no cluster-scoped kind. The namespaced deny list
+refuses every `*.cnrm.cloud.google.com` kind (cloud resources come only from
+`charts/claims`), every `argoproj.io` kind, all of RBAC, `ResourceQuota` and
+`LimitRange`, both Kyverno policy groups, `Ingress`, every Gateway API kind
+and every `networking.gke.io` kind. `apps/kyverno.yaml:137-151` closes the
+Kyverno groups on the `kubectl` side too: the chart's policy roles do not
+aggregate into `admin`.
 
-## Part of the Platform Factory
+## The pull-request check
 
-This repo is one of seven that make up the reference implementation of the
-**Platform Factory** pattern. The design seed — pattern docs, ADRs, and the
-build plan — lives at [https://github.com/platform-factory/platform-factory-concept](https://github.com/platform-factory/platform-factory-concept).
+`.github/workflows/charts.yml` runs on every pull request and on pushes to
+`main` and to `m2b-config-connector` (a branch name left in the trigger from
+M2b). It checks out this repo and the `systems` repo, installs Helm 3.19.4
+(the version Argo CD v3.4.6 bundles) against its published checksum, and runs
+`scripts/check_charts.py`. The top of that script lists its numbered checks:
+each must-fail case in `tests/charts/cases.yaml` is refused for the reason it
+names; every environment key is required; a `claims.yaml` or route file that
+sets the platform's keys changes nothing; the real tenant files render and
+keep their guards; the root's guards and revisions hold; the Kyverno
+policies and Gateways are the ones the ADRs describe. Several checks first
+prove they can fail, on a copy with one thing broken. The script renders with
+`helm template`, and it fails if Helm is not 3.19.x.
 
-Platform Factory was designed and written by **Ronak Patel**
-([thecloudgeek LLC](https://github.com/thecloudgeek)). Licensed Apache-2.0 —
-the attribution to keep is in [NOTICE](NOTICE), and
-[CITATION.cff](CITATION.cff) says how to cite it.
+The check is advisory: see [What is not enforced](#what-is-not-built-or-not-enforced).
 
-This repo is built out in **M1** and extended in **M2**.
+### Run it offline
+
+The concept repository's
+[docs/TRY-IT.md](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/TRY-IT.md)
+runs these with Docker and no cloud account. Its step 1 clones the repos into
+one folder and builds the `pf-try` toolbox image (Python 3.12 with PyYAML,
+and Helm 3.19.4). Its step 2 renders one tenant file the way Argo CD does,
+and its step 3 renders svc-hello's database claim against these charts with
+svc-hello's own pull-request check. Step 4 is this repo's chart check, run
+from that folder:
+
+```sh
+tar -cf - systems platform-config | docker run --rm -i pf-try sh -euc '
+  tar -xf - && cd platform-config
+  python3 scripts/check_charts.py --systems ../systems --branch main'
+```
+
+`--systems` is a checkout of the systems repo, because one check renders
+every real tenant file. `--branch main` says which branch is being checked,
+because on `main` every source that reads this repo must name `main`. Without
+Docker, the script's own form is
+`HELM=/path/to/helm-3.19.x python3 scripts/check_charts.py --systems ../systems`.
+
+On 2026-11-28, at commit `b6ec260`, TRY-IT.md records 17 objects for step 2;
+three refusals, ten objects and `every check passed.` for step 3; and 325
+`ok` lines, no `FAIL`, for step 4. These are renders and refusals, not the
+cluster: the Kyverno policies do not run offline.
+
+## What is tied to this environment
+
+There is one environment file, `environments/reference.yaml`, and the repo
+is written for that one build. The lists below are what is specific to it,
+for anyone reading or copying a part; they are not instructions for standing
+it up somewhere else. Counted with `git grep` on 2026-11-28, outside
+`crossplane/` and `charts/crossplane/`.
+
+**The GitHub organisation.** 15 lines in `apps/`: 13 `repoURL` lines (one
+each in `config-connector.yaml`, `edge.yaml`, `kyverno.yaml` and
+`kyverno-policies.yaml`, three in `systems.yaml`, six in `edge-routes.yaml`)
+and the 2 `sourceRepos` of the `edge` AppProject (`edge-routes.yaml:58-59`).
+Also `environments/reference.yaml:57` (`platformConfigRepo`, which the claims
+Application reads), `.github/workflows/charts.yml:35` (the `systems` checkout)
+and `.github/CODEOWNERS`. Outside this repo, the root Application's source is
+the default of `root_app_repo_url` in `platform-bootstrap`'s
+`layers/3-argocd/variables.tf`.
+
+**The GCP project id, `platform-factory-ref`.** `apps/kyverno.yaml:65` (the
+registry Kyverno's images are pulled through),
+`config-connector/configconnector.yaml:32` (the engine's Google service
+account), and `environments/reference.yaml` lines 28, 45, 52 and 53. The two
+outside the environment file are there because no chart renders those
+files.
+
+**The label and API prefix, `platform.thecloudgeek.io`.** In 19 files besides
+this README: the two ApplicationSet files, the three platform charts'
+templates and the system chart's schema, the Gateways, three of the four
+Kyverno policies, the check script, the three fixture tenants, and
+`charts/route/README.md`. The label key ties the namespaces, the Gateways'
+`allowedRoutes` and the policies together, so it changes in all of them at
+once. `charts/system/values.schema.json:17` requires
+`apiVersion: platform.thecloudgeek.io/v1alpha1`, which every tenant file in
+the `systems` repo carries.
+
+**The Workspace domain and zones.** `environments/reference.yaml` lines 36
+(`orgDomain`, which turns team `payments` into the Google Group
+`payments@thecloudgeek.io`), 72 and 73 (the external and internal DNS zones).
+
+**Everything else in `environments/reference.yaml`**: region, network,
+registry paths, IP ranges, Gateway address names and the Pod Security
+version. Each value is also written in `platform-bootstrap`'s Terraform, and
+the two are kept in step by review, not by a mechanism (lines 22-25). The
+claims schema's region enum (`us-central1`, `us-east1`) and the names
+`edge-external` (the certificate map and the Cloud Armor policy) refer to
+objects that live outside this repo.
+
+**One check is pinned to this build's database.** Check 7 of `scripts/check_charts.py`
+compares svc-hello's rendered database with the instance `svc-hello-main` as
+it was read from the reference project on 2026-09-22.
+
+## What is not built or not enforced
+
+- **This repo requires no approval and no passing check.** Its ruleset for
+  `main` requires a pull request with zero approvals and blocks force pushes
+  and deletion; it requires no status check and no code-owner review (read
+  from GitHub on 2026-11-28). `.github/CODEOWNERS` names
+  `@platform-factory/platform`, and nothing requires that team's review. So
+  the Kyverno policies, the tenant AppProject's deny list and the folder-to-exposure
+  mapping in `apps/edge-routes.yaml` can all change with no security review.
+  A red chart check shows a mistake; it does not block a merge.
+- **One Google identity for every namespace.** Config Connector runs in
+  cluster mode; namespaced mode, one identity per tenant namespace, is
+  deferred (`config-connector/configconnector.yaml:3-6`, ADR-0017 §1).
+- **Config Connector's images** come from `gcr.io/gke-release`, not through
+  an Artifact Registry remote: the one exception to ADR-0010 that ADR-0017
+  records (`config-connector/README.md`).
+- **The Argo CD `developer` role is inert** until Argo CD has single sign-on
+  (`charts/system/templates/argocd.yaml:84-87`).
+- **Pod Security `restricted` is warned and audited, not enforced**: the
+  platform's own Jobs do not pass it yet
+  (`charts/system/templates/namespace.yaml:22-31`).
+- **The break-glass database password goes stale on every rebuild.** The
+  GRANT Job does not need it; the durable fix is open as
+  `platform-bootstrap#23`.
+- **The tenant Application still skips `k8s/database.yaml`**, a rollback aid
+  from M2b that was to go when M2b closed; svc-hello still has the file
+  (`charts/system/templates/argocd.yaml:114-119`).
+- **Not here:** External Secrets Operator (left out of M3, ADR-0021 §16) and
+  external-dns (replaced by wildcard DNS records, ADR-0021 §5).
+- **Tenants are separated against accidents, not attackers**
+  ([the tenant model](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/design/platform-pattern.md#the-tenant-model)).
+
+## The retired engine
+
+*Note, 2026-11-28.* The 39 tracked files under `crossplane/` and
+`charts/crossplane/` are the Crossplane engine that M2b retired. No
+Application in `apps/` syncs them, and they are kept for the record. The
+engine as it last ran is the branch
+[`crossplane`](https://github.com/platform-factory/platform-config/tree/crossplane)
+(`dd6730c`), which is what a rebuild on the old engine reads
+(`apps/config-connector.yaml:10-12`). This README described that engine until
+`b6ec260`; the earlier text is in git history. Why the engine changed is
+ADR-0017 and the
+[M2b build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2b-engine-swap.md);
+what it did under Crossplane is the
+[M2 build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2-paved-road.md).
 
 ## Status
 
-**Status:** M2 — synced and first exercised on 2026-09-16. The cluster was
-destroyed at the end of 2026-09-17 and the Cloud SQL instance parked, so
-nothing here is running today.
+M2b swapped Crossplane for Config Connector (closed 2026-10-31). M3 added
+the routes, the Gateways, the edge policies, default-deny network policies
+and Pod Security labels for tenant namespaces, and per-database grants
+(closed 2026-11-03). What each milestone tested, and what broke, is in the
+concept repository's
+[build logs](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/README.md),
+in particular
+[M3's](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m3-approval-boundary.md).
+M4, the agent experiment, runs on `svc-hello`, not here, and its agent run
+has not started.
 
-M1 landed the spine and has been exercised: Crossplane core plus the GCP
-provider family, ordered by sync waves, images and packages routed through
-Artifact Registry. Three scripted cycles ran, two of them at zero interventions; cycle 1 needed
-one (C-02/C-04, recorded in the design seed's `docs/build-log/m1-spine.md`).
+This repo is one of the 14 in the
+[platform-factory](https://github.com/platform-factory) organisation; the
+design, the ADRs and the claims register are in
+[platform-factory-concept](https://github.com/platform-factory/platform-factory-concept).
 
-M2's paved road reached a cluster for the first time on **2026-09-16**, on
-`cycle.sh` cycle 4 `up`. The app-of-apps converged to **10/10 Applications
-Synced/Healthy** — the seven files in `apps/`, the root, and the two tenant
-`Application`s the System Composition composes — after 2289 seconds of verify,
-against a 2400-second deadline.
+## Licence
 
-**That run was a bring-up, not a measured C-02 cycle**, and this README says so
-rather than quoting the total as a rebuild time. Four kinds of intervention
-happened inside it: the planned one-time `svc-hello` image push, one out-of-band
-`gcloud sql users create` (the provider bug above), a hard refresh of two
-Applications, and **five fix PRs merged into this repo while verify was still
-waiting**.
-
-### What the first run proved
-
-- **The provider identity path works.** The per-System Google service account
-  and all four `ProjectIAMMember`s reported `Synced=True` on the first
-  reconcile: Google service account + Workload Identity binding +
-  `DeploymentRuntimeConfig`-pinned Kubernetes service account +
-  `ClusterProviderConfig`
-  `credentials.source: InjectedIdentity`, with namespaced managed resources
-  defaulting to `ClusterProviderConfig/default` and no per-namespace object to
-  compose. [C] 2026-09-16
-- **The sync waves hold with the paved road on top of them:** crossplane (0) →
-  providers (1 — Degraded once, recovered by the retry backstop, same as M1) →
-  crossplane-platform and kyverno (2) → compositions and kyverno-policies (3) →
-  systems (4) → the tenant Applications the System composes.
-- **Crossplane 2.3.5 composes native Kubernetes objects directly** —
-  `Namespace`, `ResourceQuota`, `RoleBinding`, `ServiceAccount`, `ConfigMap`,
-  `Secret`, `Job`, Argo `AppProject` and `Application` — given the aggregated
-  `ClusterRole` with `bind` on the bound roles. No `provider-kubernetes`. [C]
-- **Argo CD 3.4.6 per-kind health keys** for `platform.thecloudgeek.io_System`
-  and `_Database` work. [C]
-- **Both an XRD schema denial and a Kyverno denial reach the developer with a
-  readable message** — at the API server (`kubectl apply`) and at the offline
-  CLI (`crossplane resource validate`) on 2026-09-16, and through Argo CD on
-  2026-09-17 for the wrong-region claim: the Application goes `OutOfSync`
-  (still `Healthy`), the claim shows `SyncFailed` with the schema's own
-  message, and the sync retries. [C] The oversized and CEL claims, and the
-  Kyverno denial, were not run through Argo CD.
-- **One file is one tenant.** The second tenant (`svc-ledger`) went from merge
-  at 17:02:13 to `System` Ready at 17:06:21 — 4m08s, most of it Argo CD's
-  ~3-minute repo poll — and to a Running pod in its own namespace by roughly
-  17:07. That pod is a placeholder unprivileged nginx pulled through the
-  Docker Hub remote: `svc-ledger` exists to test onboarding rather than to run
-  anything, so what was measured is a tenant reaching the point where a
-  workload runs, not a second real service shipping.
-- **A database the application logs into with no password**, proven from a
-  probe pod at 17:13:28 with no Secret mounted in the app pod — at the cost of
-  one manual command per database, for now.
-
-### The five fix PRs the live run forced
-
-Every one of these was found by running the thing, not by reading it. Review
-had already closed 84 findings before anything touched the cloud, 13 of them
-blockers. The live run found eight further defects review had not; the five
-below are the ones that landed as PRs in this repo — the other three are in
-`svc-hello` (the Dockerfile cross-build), `platform-bootstrap`'s layer plans
-(a plan generated before the layer below it was applied) and `cycle.sh` (the
-`gcloud` `createTime` local-time rewrite).
-
-| PR | Merged | What it changed | Why the run forced it |
-|---|---|---|---|
-| #3 | ~16:58 | System Composition: emit only the `Namespace` until it is observed | Crossplane applies composed resources in map order and stops at the first error, so a new System died on a different namespaced object every reconcile |
-| #4 | 17:01:24 | Kyverno: enumerate the installed provider groups; state `Enforce` at the spec level too | A wildcard group is written verbatim into the webhook's `apiGroups`, which the API server does not glob — the reality gate matched nothing, and a hand-applied raw `DatabaseInstance` created a real Cloud SQL instance |
-| #5 | ~17:07 | `ServerSideDiff=true` on both Kyverno Applications | API-server-defaulted CRD fields read as permanent drift; `cycle.sh` gates a rebuild on every Application being Synced |
-| #6 | 17:18:30 | System Composition: the three team-bearing IAM members carry the team in their names | upjet refuses an update that requires a replacement, so a team move left the cloud grants naming the old team while the System still reported Ready |
-| #7 | ~17:24 | Kyverno: state the defaulted fields inside `rules[]`; ignore the chart's empty CRD label/annotation maps | `ServerSideDiff` cannot attribute a default inside a list item, and the API server drops empty maps |
-
-PR #4 is the one worth remembering: the adversarial reviewers had recorded that
-selector as **VERIFIED**, by reading Kyverno's source. Reading the source told
-them how Kyverno evaluates a policy; it did not tell them what Kyverno writes
-into the webhook.
-
-### Where the 2026-09-16 open items stood after the second test day (2026-09-17)
-
-- **Three stuck IAM members from C-06's first run.** The three original team
-  IAM members — two `ProjectIAMMember`s and one
-  `RegistryRepositoryIAMMember`, composed before PR #6 and so with no team in
-  their object names — have been
-  DELETING since 17:23:33 with `delete failed … Create IAM Members
-  group:checkout@… for project ""` — the refused in-place update had already
-  rewritten their spec, so the delete path now runs with an empty project.
-  **Resolved 2026-09-17, with a new finding.** The three objects finished
-  deleting on their own overnight — and, because the refused update had
-  rewritten their spec to `checkout`, what they deleted was the *checkout*
-  grants, while every `-checkout` member object still said Ready. That is the
-  **shared-grant hazard**: a project-level IAM binding is identified by role
-  and member, so two Systems owned by one team compose two objects for one
-  cloud grant, and deleting either removes it for both until the provider's
-  next poll puts it back (about five minutes, measured). The clean re-run
-  under the fixed Composition then ran as predicted — one file, three members
-  re-created, 1m55s from merge, no stuck objects — and reproduced the hazard on
-  demand. The fix is decided in the design seed's ADR-0016 §2 (a per-System
-  IAM Condition on the Cloud SQL grants) and **is not built yet**.
-- **C-07(c) — delete the claim, the database survives — run 2026-09-17, and it
-  held.** The claim was pruned and every composed object left the namespace;
-  the Cloud SQL instance, its database, its IAM user and its data stayed, and
-  the application kept serving. Restoring the claim adopted the same instance
-  in 66 seconds (a fresh one took about fourteen minutes), creation time
-  unchanged. Deletion protection had been exercised by accident the day
-  before: the hand-applied raw instance
-  carried both protection flags, and removing it needed the object's
-  `deletionProtection` patched to false *and* `gcloud sql instances patch
-  --no-deletion-protection`. Both locks held until deliberately removed.
-- **The Argo CD denial surface — run 2026-09-17** for the wrong-region claim
-  (see above); the rest of that matrix was not run.
-- **A clean rebuild from parked — run 2026-09-17:** `down`, `park`, `up` with
-  zero manual steps, 35m31s up, and the adoption check recorded the instance
-  and both registries as adopted, none re-created. Crossplane restarted the
-  parked instance by itself about twenty seconds after the claim synced.
-- **The `sql User` provider bug (#1000) is open upstream**, so every new
-  database still costs one manual `gcloud sql users create`.
-
-Results and grades land in the design seed repo's
-`docs/build-log/m2-paved-road.md`.
+Apache-2.0. Designed by **Ronak Patel**
+([thecloudgeek LLC](https://github.com/thecloudgeek)) and built with AI coding
+agents under his direction. The attribution to keep is in [NOTICE](NOTICE),
+and [CITATION.cff](CITATION.cff) says how to cite it.

@@ -8,13 +8,13 @@
 # Wave 4, with the tenants: after the Kyverno policies (wave 3), so the
 # reality gate for these kinds is in force before the first Gateway exists, and
 # before the routes (wave 5). It needs the Gateway API CRDs, which GKE installs
-# when layer 2 sets the Gateway API channel to standard (ADR-0021 §12); until
-# the cluster has been rebuilt with it this Application cannot sync, and the
-# retry block waits.
+# when layer 2 sets the Gateway API channel to standard (ADR-0021 §12; set
+# since M3's rebuild of 2026-10-31). On a cluster without it this Application
+# cannot sync, and the retry block waits.
 #
 # The environment's facts are passed as the value file ../environments/
-# reference.yaml, a path outside the chart but inside this repo [I; the first
-# M3 session confirms Argo CD v3.4.6 resolves it]. The Gateways take their
+# reference.yaml, a path outside the chart but inside this repo; Argo CD
+# v3.4.6 resolved it when M3 built the Gateways. The Gateways take their
 # reserved addresses from it by name.
 #
 # The project is `default`, the platform's: the Namespace is cluster-scoped.

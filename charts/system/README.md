@@ -103,10 +103,10 @@ that renamed or emptied `tenants/` would delete nothing.
 ## Chart details
 
 - **Helm 3.19.x**, as for charts/claims: Argo CD v3.4.6 bundles 3.19.4.
-- **The tenant Application skips `database.yaml`** in the service's `k8s/`, for
-  M2b only. svc-hello keeps its Crossplane claim there so a rollback to
-  Crossplane still has one to read (ADR-0017 §12). The exclusion goes when M2b
-  closes.
+- **The tenant Application skips `database.yaml`** in the service's `k8s/`.
+  svc-hello kept its Crossplane claim there so a rollback to Crossplane still
+  had one to read (ADR-0017 §12). The exclusion was to go when M2b closed; as
+  of 2026-11-28 it is still here, and svc-hello still has the file.
 - **The claims Application reads this repo at `environment.platformRevision`**,
-  the M2b branch while it is being built and `main` after it merges
+  which is `main`. It named the M2b branch while the engine swap was built
   (ADR-0017 §12).

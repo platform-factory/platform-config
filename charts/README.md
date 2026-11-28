@@ -26,7 +26,7 @@ an OCI source through the `ghcr-io` remote is the alternative.)
 
 | Chart | Version | Source | sha256 of the tarball | Vendored |
 |---|---|---|---|---|
-| `crossplane` | 2.3.5 (app v2.3.5) | https://charts.crossplane.io/stable/crossplane-2.3.5.tgz | `ad9b5005c9b9885ed7c7db712c1fa78643892782d5b3120aa6e101567d3fb698` | 2026-08-27 |
+| `crossplane` (retired in M2b; no Application syncs it) | 2.3.5 (app v2.3.5) | https://charts.crossplane.io/stable/crossplane-2.3.5.tgz | `ad9b5005c9b9885ed7c7db712c1fa78643892782d5b3120aa6e101567d3fb698` | 2026-08-27 |
 | `kyverno` | 3.9.2 (app v1.19.2) | https://kyverno.github.io/kyverno/kyverno-3.9.2.tgz | `f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e` | 2026-10-27 |
 
 Kyverno publishes no chart tarball as a GitHub release asset; the gh-pages
@@ -49,10 +49,10 @@ untested, so vendoring avoids the question.
 (lines 111-114, read 2026-09-16) says the legacy policy types in the
 `kyverno.io` group — `ClusterPolicy`, `Policy`, `ClusterCleanupPolicy`,
 `CleanupPolicy`, `PolicyException` — "are deprecated and will be removed in a
-future release", pointing at the `policies.kyverno.io` types instead. Both
-policies in `kyverno/policies/` are `kyverno.io/v1 ClusterPolicy`, which is
-fully functional at app v1.19.1 and chosen deliberately (the reason is in the
-header comment of `kyverno/policies/deny-raw-managed-resources.yaml`). Because
+future release", pointing at the `policies.kyverno.io` types instead. All
+four policies in `kyverno/policies/` are `kyverno.io/v1 ClusterPolicy`, which
+is fully functional at app v1.19.1 and chosen deliberately (the reason is in
+the header comment of `kyverno/policies/deny-raw-cloud-resources.yaml`). Because
 the upgrade procedure below replaces the whole chart directory, a release that
 finally drops those CRDs would show up as a wave-3 sync failure rather than as
 a line in the diff — so read the release notes for a removal schedule before
