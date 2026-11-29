@@ -111,12 +111,6 @@ spec:
     repoURL: {{ $repoURL | quote }}
     targetRevision: main
     path: k8s
-    directory:
-      # TEMPORARY, for M2b only (ADR-0017 §12). svc-hello keeps its Crossplane
-      # claim, k8s/database.yaml, beside claims.yaml so that a rollback to
-      # Crossplane still has one to read. This engine has no such kind, so the
-      # file is skipped here. It goes when M2b closes and the file is deleted.
-      exclude: "database.yaml"
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ $name }}
