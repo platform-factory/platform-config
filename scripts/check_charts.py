@@ -78,13 +78,13 @@ What it checks
      with the namespace; and every real tenant's AppProject refuses the same
      kinds from git.
 
- 11. C-34: every real tenant's Namespace carries Pod Security `baseline`
+ 15. C-34: every real tenant's Namespace carries Pod Security `baseline`
      enforced and `restricted` warned and audited, all three versions pinned
      to environment.podSecurityVersion; it has a default-deny NetworkPolicy
      that selects every pod and allows nothing, and an allow list that is
      exactly platform-config#21's egress plus the three ingress ranges
      (ADR-0021 §15). The check first proves it can fail.
- 12. C-24: charts/system renders no Cloud SQL grant; charts/claims renders, per
+ 16. C-24: charts/system renders no Cloud SQL grant; charts/claims renders, per
      database, four IAMPolicyMembers (client and instanceUser, for the app and
      for the team), each conditioned on `resource.name ==
      "projects/<project>/instances/<system>-<claim>"` and nothing else, with
