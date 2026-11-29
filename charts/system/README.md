@@ -62,10 +62,21 @@ never against a live cluster.
 ## Moving a System to another team
 
 Edit `spec.owner.team`. The RoleBinding, the AppProject's role, the labels and
-the ConfigMap update in place. Three IAM members change hands: an IAM
+the ConfigMap update in place. The team's IAM members change hands: an IAM
 member's fields cannot change, so the ones naming the team carry the team in
-their object name. A move renders three new members, and Argo CD prunes the
-three old ones (ADR-0017 §10). C-27 measures it.
+their object name. A move renders one new registry writer member here and two
+new Cloud SQL members per database in charts/claims, and Argo CD prunes the
+old ones (ADR-0017 §10). C-27 measures it.
+
+**Do not merge a move while the cluster is down.** Prune needs the old
+objects, and `cycle.sh down` destroys the cluster without deleting them. After
+the next `up` there is nothing to prune, so the old group keeps its
+project-level `roles/cloudsql.client` and `roles/cloudsql.instanceUser`
+bindings, one conditioned pair per database, and its
+`roles/artifactregistry.writer` binding on the System's registry. If such a
+move was merged, remove those bindings by hand. This is read from the charts
+and `cycle.sh`, not observed; platform-factory/platform-bootstrap#29 tracks
+detecting it.
 
 ## Removing a System
 
@@ -96,6 +107,13 @@ One thing the runbook has to clean up: when a namespace is deleted, the
 registry's object can go before the team's writer grant on it, and then that
 grant is left on the abandoned registry (same trace). ADR-0015 §5's runbook
 removes it with the registry.
+
+**Do not merge a removal while the cluster is down** either. After the next
+`up` the two Applications never existed, so steps 2 and 3 delete nothing. The
+team's bindings listed under the move above are left, and so are the System's
+service account, its Workload Identity binding and the service account's own
+Cloud SQL bindings. If such a removal was merged, remove them by hand
+(platform-factory/platform-bootstrap#29).
 
 The `systems` ApplicationSet never deletes an Application by itself, so a PR
 that renamed or emptied `tenants/` would delete nothing.
