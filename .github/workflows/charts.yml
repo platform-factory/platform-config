@@ -16,7 +16,7 @@ name: charts
 on:
   pull_request:
   push:
-    branches: [main, m2b-config-connector]
+    branches: [main]
 
 permissions:
   contents: read
