@@ -146,9 +146,9 @@ each object is for, is in `charts/system/README.md`.
 The tenant's two Applications:
 
 - `<name>`: the service repo's `k8s/` directory, under the tenant's own
-  AppProject (`charts/system/templates/argocd.yaml:97-124`).
+  AppProject (`charts/system/templates/argocd.yaml:97-118`).
 - `<name>-claims`: the service repo's `claims.yaml`, rendered by
-  `charts/claims` in the platform's project (`argocd.yaml:126-175`).
+  `charts/claims` in the platform's project (`argocd.yaml:120-169`).
 
 `charts/system/values.schema.json` checks the merged values and is closed at
 every level. It refuses names that would collide with the platform's own: a
@@ -173,7 +173,7 @@ databases:
 The `<name>-claims` Application renders `charts/claims` with that file as its
 only value file. Everything else, the platform writes into the Application's
 `helm.valuesObject`: `system` (name, team, tier) and every key of
-`environment` (`charts/system/templates/argocd.yaml:153-167`). A
+`environment` (`charts/system/templates/argocd.yaml:147-161`). A
 `valuesObject` outranks every value file, so a `claims.yaml` that sets
 `system.tier` or `environment.projectID` changes nothing. Every name the
 chart builds comes from the release namespace, which Argo CD sets from the
@@ -522,9 +522,6 @@ it was read from the reference project on 2026-09-22.
 - **The break-glass database password goes stale on every rebuild.** The
   GRANT Job does not need it; the durable fix is open as
   `platform-bootstrap#23`.
-- **The tenant Application still skips `k8s/database.yaml`**, a rollback aid
-  from M2b that was to go when M2b closed; svc-hello still has the file
-  (`charts/system/templates/argocd.yaml:114-119`).
 - **Not here:** External Secrets Operator (left out of M3, ADR-0021 §16) and
   external-dns (replaced by wildcard DNS records, ADR-0021 §5).
 - **Tenants are separated against accidents, not attackers**
