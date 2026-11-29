@@ -388,6 +388,66 @@ three refusals, ten objects and `every check passed.` for step 3; and 325
 `ok` lines, no `FAIL`, for step 4. These are renders and refusals, not the
 cluster: the Kyverno policies do not run offline.
 
+## Cloud-neutral and Google-specific files
+
+This is for a reader on another cloud. Here a file is **Google-specific** if
+it names a Google Cloud API or kind (`*.cnrm.cloud.google.com`,
+`networking.gke.io`), a GKE annotation, label or GatewayClass, a Google IAM
+role or member, a Google address or IP range, or Workload Identity, or if it
+relies on how GKE behaves. It is **cloud-neutral** if it names only
+Kubernetes, Helm, Argo CD and Kyverno APIs. **Mixed** means neutral in shape,
+with the Google lines named. Nothing in this project has been run on another
+cloud, so "cloud-neutral" says what a file names and nothing more. Read on
+2026-11-28, outside `crossplane/`, `charts/crossplane/` and the vendored
+`charts/kyverno/`. The `Chart.yaml` files and the READMEs are prose and have
+no row. The label key and the GitHub names are this build's, not Google's;
+the next section lists them.
+
+| File | Class | What is Google-specific (line numbers) |
+|---|---|---|
+| `templates/guard.yaml` in `charts/system`, `charts/claims` and `charts/route`; `charts/route/templates/_helpers.tpl`; the `values.yaml` of those three charts and of `edge/` | Cloud-neutral | Nothing. |
+| `charts/system/templates/_helpers.tpl`, `charts/claims/templates/_helpers.tpl` | Mixed | The `cnrmAnnotations` helpers emit three `cnrm.cloud.google.com/*` annotations (system 39-43, claims 27-31). |
+| `charts/system/templates/namespace.yaml` | Mixed | The `cnrm.cloud.google.com/project-id` annotation (45). The Pod Security labels, the quota and `Prune=false` are Kubernetes and Argo CD. |
+| `charts/system/templates/networkpolicy.yaml` | Mixed | Egress to the GKE metadata server `169.254.169.254/32` on 80 and 8080 (84-94), and to the Cloud SQL Private Services Access range on 3307 and 5432 (95-106). Egress on 443 to anywhere (112-117) names no Google address; its comment says it is there for Google APIs (107-111). Ingress from Google's health-check and load-balancer ranges `130.211.0.0/22` and `35.191.0.0/16` and the proxy-only subnet (119-131). The NodeLocal DNSCache rule is there because this cluster has it (68-83); the comment at 9-14 names Dataplane V2 as what enforces the policies. The default deny (26-37) and the `kube-dns` rule (55-67) are Kubernetes only. |
+| `charts/system/templates/access.yaml` | Mixed | The team's RoleBinding subject is the Google Group `<team>@<orgDomain>` (3, 32), which GKE resolves through `gke-security-groups@` (8-10). The System's ServiceAccount carries the Workload Identity annotation `iam.gke.io/gcp-service-account` (46). The seed Job's ServiceAccount, Role and RoleBinding (53-87) are Kubernetes only. |
+| `charts/system/templates/configmap.yaml` | Mixed | `group` is a Google Group (22), `gsaEmail` a Google service account (23), `registry` an Artifact Registry path (24), `project` the GCP project (29), `region` the GCP region (30). |
+| `charts/system/templates/argocd.yaml` | Mixed | The tenant AppProject refuses `*.cnrm.cloud.google.com` (35) and `networking.gke.io` (82-83); the inert `developer` role names the Google Group (91). The rest is Argo CD. |
+| `charts/system/templates/identity.yaml`, `charts/system/templates/registry.yaml` | Google-specific | Config Connector `IAMServiceAccount`, `ArtifactRegistryRepository` and `IAMPolicyMember` objects, with `roles/iam.workloadIdentityUser` (identity 36) and `roles/artifactregistry.writer` (registry 63). |
+| `charts/claims/templates/databases.yaml` | Google-specific | `SQLInstance`, `SQLDatabase`, `SQLUser` and four `IAMPolicyMember` objects (75-251), Cloud SQL tiers (52-55), the `roles/cloudsql.*` roles (209), an image from the Artifact Registry Docker Hub remote (43), and a `connectionName` in Cloud SQL's `project:region:instance` form (265). Only the two `batch/v1` Job wrappers (270-289) are Kubernetes only. |
+| `charts/claims/templates/_jobs.tpl` | Mixed | The seed Job (39-104) talks only to the Kubernetes API. The GRANT Job (126-232) gets a token from `metadata.google.internal` (146-152), looks its instance up in the Cloud SQL Admin API (158-163) and logs in to Postgres with that token (168-171, 187-189); its identity is Workload Identity (136-138). |
+| `charts/route/templates/routes.yaml` | Mixed | The `HTTPRoute` (23-54) is Gateway API. An external route also renders a `networking.gke.io/v1` `GCPBackendPolicy` (55-77) naming the Cloud Armor policy `edge-external` (72). |
+| `edge/templates/gateways.yaml` | Mixed | The GatewayClasses `gke-l7-global-external-managed` (25) and `gke-l7-rilb` (52), the Certificate Manager annotation `networking.gke.io/certmap` (23), and `NamedAddress` values that name reserved Google addresses (26-28, 53-55). The listeners and `allowedRoutes` are Gateway API. |
+| `edge/templates/namespace.yaml`, `edge/templates/_helpers.tpl` | Cloud-neutral | Nothing. |
+| The four `values.schema.json` (system, claims, route, edge) | Mixed | The shared `environment` definition requires `network` as `projects/<id>/global/networks/<name>` and the two registries under `*-docker.pkg.dev` (system 184-199). The system schema refuses names starting `gke-`, `gmp-`, `cnrm-` or `configconnector-` (115) and reserves `config-connector` (126). The claims schema's engine enum is Cloud SQL's `POSTGRES_16` and `POSTGRES_17` (77), and its region enum is `us-central1` and `us-east1` (81). |
+| `kyverno/policies/deny-raw-cloud-resources.yaml` | Google-specific | Matches the `sql`, `iam` and `artifactregistry` Config Connector groups (70-72, 145-147) and exempts Config Connector's two writers in `cnrm-system` (93-98, 161-165). |
+| `kyverno/policies/keep-abandon-annotation.yaml` | Google-specific | Matches four Config Connector kinds (47-50) and guards `cnrm.cloud.google.com/deletion-policy` (57, 71). |
+| `kyverno/policies/deny-edge-objects.yaml` | Mixed | The Service rule (70-105), Ingress and Gateway API are Kubernetes kinds. Both edge rules also list six `networking.gke.io` kinds (114-119, 166-171). The comment at 184-187 says the exempt identities are unverified on GKE. |
+| `kyverno/policies/require-system-label.yaml` | Mixed | The cloud rule matches the three Config Connector groups (54-56); the route rule adds the six `networking.gke.io` kinds (87-92). The label check is Kyverno only. |
+| `apps/config-connector.yaml` | Google-specific | A plain Argo CD Application whose one job is to install `config-connector/` into `configconnector-operator-system` (26, 31). |
+| `apps/kyverno.yaml` | Mixed | Kyverno's images come through an Artifact Registry remote, `us-central1-docker.pkg.dev/platform-factory-ref/ghcr-io` (65). |
+| `apps/edge-routes.yaml` | Mixed | The `edge` AppProject allows a `networking.gke.io` `GCPBackendPolicy` beside `HTTPRoute` (70-74). |
+| `apps/systems.yaml`, `apps/kyverno-policies.yaml` | Cloud-neutral | Nothing in the manifests. A comment in `kyverno-policies.yaml` names Config Connector for the wave order (9-11). What they apply (`charts/system`, `kyverno/policies/`) is classed in its own rows. |
+| `apps/edge.yaml` | Mixed | The manifest (21-51) is Argo CD only. Its comment says it needs the Gateway API CRDs, which GKE installs on this cluster, and cannot sync without them (10-13). What it applies, `edge/`, is classed in its own rows. |
+| `config-connector/configconnector-operator.yaml`, `config-connector/configconnector.yaml` | Google-specific | The vendored Config Connector operator, image `gcr.io/gke-release/cnrm/operator:1.156.0` (operator 3484), and its `ConfigConnector` object with a `googleServiceAccount` (19-32). |
+| `environments/reference.yaml` | Mixed | The GCP project (28), region (32), Workspace domain (36), VPC path (45), Artifact Registry paths (51-53), Cloud DNS zones (72-73), reserved address names (80-81), and the Private Services Access and proxy-only ranges (91, 97). `gitBase`, `platformConfigRepo`, `platformRevision` and `podSecurityVersion` are not Google values. |
+| `.github/workflows/charts.yml`, `tests/charts/tenants/` | Cloud-neutral | Nothing. The workflow runs Helm and Python on `ubuntu-latest` with no cloud account. |
+| `scripts/check_charts.py`, sections "the charts agree with the environment file", "every environment key is required", "a route file cannot change the platform's facts", "the reality gate refuses an edit too", "a team cannot write Kyverno policy with kubectl", "helm lint, with real value files" | Cloud-neutral | Nothing. They compare schemas and renders, and read Kyverno and Argo CD settings (265-289, 321-346, 677-692, 1240-1311). |
+| `scripts/check_charts.py`, sections "every refusal refuses, and every good input renders" and "a claims.yaml cannot change the platform's facts"; `tests/charts/cases.yaml` | Mixed | The claims inputs use Cloud SQL engine names and regions (352; `cases.yaml` 200-299), and a passing claims case is held to the Cloud SQL grant rule (317). |
+| `scripts/check_charts.py`, sections "the real tenant files" and "a tenant namespace is isolated by default (C-34)" | Mixed | The Config Connector annotations (410-418), no `roles/cloudsql*` grant from the system chart (392-395), and the NetworkPolicy's Google lines: health-check ranges (1048), the metadata server and the Private Services Access range (1056-1057). |
+| `scripts/check_charts.py`, sections "the root app-of-apps", "a route renders what ADR-0021 §3 says", "the edge Applications", "the Gateways" and "the edge policies, and the git door" | Mixed | The Config Connector `googleServiceAccount` (589-594), the `GCPBackendPolicy` and `edge-external` (613-634, 601, 706-707), the Config Connector and `networking.gke.io` kind lists (805-808, 1021), and the GKE GatewayClasses and certificate map annotation (828-829, 848-852). The Argo CD, Gateway API and Kyverno checks around them are neutral. |
+| `scripts/check_charts.py`, sections "IAM members are named literally", "svc-hello's database renders what is live" and "Cloud SQL grants are conditioned per database" | Google-specific | Config Connector IAM kinds (431-468), the live Cloud SQL instance (471-541), and the Cloud SQL roles and IAM conditions (1143-1229). |
+
+As the files stand, the guards, the ApplicationSets, the quota, the
+default-deny NetworkPolicy, the `HTTPRoute`, the Gateways' listeners, the
+Service rule in `deny-edge-objects` and the check's neutral sections name
+nothing Google-specific. Everything that goes through Config Connector
+(`identity.yaml`, `registry.yaml`, `databases.yaml`, `config-connector/`)
+names Google kinds, and the GRANT Job, the GatewayClasses and the
+`GCPBackendPolicy` are Google's too. The rest is Mixed: its Google lines are
+the ones the table names, chiefly the values in
+`environments/reference.yaml`, the schema patterns that check them, the
+NetworkPolicy's ranges and the Kyverno kind lists.
+
 ## What is tied to this environment
 
 There is one environment file, `environments/reference.yaml`, and the repo
