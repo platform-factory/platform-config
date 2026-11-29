@@ -344,8 +344,7 @@ aggregate into `admin`.
 ## The pull-request check
 
 `.github/workflows/charts.yml` runs on every pull request and on pushes to
-`main` and to `m2b-config-connector` (a branch name left in the trigger from
-M2b). It checks out this repo and the `systems` repo, installs Helm 3.19.4
+`main`. It checks out this repo and the `systems` repo, installs Helm 3.19.4
 (the version Argo CD v3.4.6 bundles) against its published checksum, and runs
 `scripts/check_charts.py`. The top of that script lists its numbered checks:
 each must-fail case in `tests/charts/cases.yaml` is refused for the reason it
