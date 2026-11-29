@@ -565,8 +565,8 @@ concept repository's
 [build logs](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/README.md),
 in particular
 [M3's](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m3-approval-boundary.md).
-M4, the agent experiment, runs on `svc-hello`, not here, and its agent run
-has not started.
+M4, the agent experiment, was designed and dropped before its agent run
+started ([M4's entry](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m4-factory-slice.md)).
 
 This repo is one of the 14 in the
 [platform-factory](https://github.com/platform-factory) organisation; the
