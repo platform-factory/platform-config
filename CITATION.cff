@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use or build on this work, please cite it as below."
 type: software
 title: "Platform Factory: platform-config"
-abstract: "The Argo CD root of the Platform Factory reference implementation: an app-of-apps that installs and configures the shared platform layer (Crossplane, Kyverno, Gateway API, the System and Database abstractions)."
+abstract: "The Argo CD root of the Platform Factory reference implementation: an app-of-apps that installs and configures the shared platform layer (Config Connector, Kyverno, the edge Gateways, and the platform's own Helm charts for a tenant, its databases and its routes)."
 authors:
   - family-names: Patel
     given-names: Ronak
@@ -17,5 +17,5 @@ keywords:
   - internal developer platform
   - GitOps
   - Kubernetes
-  - Crossplane
+  - Config Connector
   - Argo CD

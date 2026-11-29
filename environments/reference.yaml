@@ -1,6 +1,6 @@
 # The facts that differ between one environment of this platform and another
-# (ADR-0017 §8). It replaces crossplane/platform/environment.yaml, the
-# EnvironmentConfig the Crossplane recipes read.
+# (ADR-0017 §8). It replaces crossplane/platform/environment.yaml (on the
+# `crossplane` branch), the EnvironmentConfig the Crossplane recipes read.
 #
 # WHO READS IT. Both charts, as a Helm value file:
 #   - charts/system gets it as the last of three value files, after the tenant

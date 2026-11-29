@@ -32,7 +32,7 @@ It carries the System XRD's rules unchanged and refuses more names
 | a name ending in `-system` or `-claims` | every tenant's three Applications share the `argocd` namespace: System `orders` owns `orders-claims`, which would also be the tenant Application of a System named `orders-claims` |
 | `argocd`, `edge`, `default`, `kyverno`, and any name starting `kube-`, `gke-`, `gmp-`, `cnrm-` or `configconnector-` | namespaces the platform or GKE already uses: the chart would bind the team as `admin` there, and offboarding would delete it |
 | `systems`, `config-connector`, `kyverno-policies`, and the Crossplane-era `crossplane`, `crossplane-providers`, `crossplane-platform`, `compositions` | platform Applications in `argocd`, which a tenant Application of the same name would overwrite |
-| `jumpbox`, `crossplane-provider-gcp`, `config-connector` (and `gke-nodes`, by prefix) | Google service accounts the platform's Terraform creates: the chart would adopt the account by name and bind it to the tenant's pods |
+| `jumpbox`, `config-connector` (and `gke-nodes`, by prefix), and `crossplane-provider-gcp` | Google service accounts the platform's Terraform creates, and the old engine's account, whose name stays reserved whether or not the account exists: the chart would adopt an existing account by name and bind it to the tenant's pods |
 | `docker-hub`, `quay-io`, `ghcr-io`, `ecr-public`, `registry-k8s-io` | Artifact Registry repositories the platform's Terraform creates: the chart would try to make one the tenant's registry |
 | a name on `systems/retired.yaml` | refused by `templates/guard.yaml`, because a schema cannot compare one value with another (ADR-0017 §9) |
 
