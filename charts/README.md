@@ -20,13 +20,10 @@ Why: the cluster's one allowed internet egress is Argo CD's git traffic to
 GitHub (C-23, ADR-0010). A chart repository is a second internet endpoint
 the repo-server would reach over Cloud NAT. Vendoring keeps the pinhole
 singular, and makes a chart bump a reviewable PR — the same path every other
-platform change takes. (Crossplane does not publish its chart as an OCI
-artifact on a registry the Artifact Registry remotes front; if that changes,
-an OCI source through the `ghcr-io` remote is the alternative.)
+platform change takes.
 
 | Chart | Version | Source | sha256 of the tarball | Vendored |
 |---|---|---|---|---|
-| `crossplane` (retired in M2b; no Application syncs it) | 2.3.5 (app v2.3.5) | https://charts.crossplane.io/stable/crossplane-2.3.5.tgz | `ad9b5005c9b9885ed7c7db712c1fa78643892782d5b3120aa6e101567d3fb698` | 2026-08-27 |
 | `kyverno` | 3.9.2 (app v1.19.2) | https://kyverno.github.io/kyverno/kyverno-3.9.2.tgz | `f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e` | 2026-10-27 |
 
 Kyverno publishes no chart tarball as a GitHub release asset; the gh-pages

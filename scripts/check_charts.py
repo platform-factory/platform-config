@@ -498,10 +498,10 @@ def check_svc_hello_matches_live(systems, environment):
     instance = objects["SQLInstance"]
     settings = instance["spec"]["settings"]
     env = environment["environment"]
-    # The live instance carries one label more than the chart renders:
-    # `managed-by: crossplane`, stamped by the old engine. The new engine's
-    # first update removes it, on purpose. The row below compares the other
-    # labels and says so, rather than calling the chart's two labels "live".
+    # As read on 2026-09-22, the live instance had one label more than the
+    # chart renders: `managed-by: crossplane`. Config Connector's update of
+    # 2026-10-29 removed it (M2b build log, C-26 Data). The row below compares
+    # the other labels; its wording is kept so that the output stays the same.
     live_labels = {"system": "svc-hello", "database": "main", "managed-by": "crossplane"}
     kept_labels = {key: value for key, value in live_labels.items() if key != "managed-by"}
     expected = {

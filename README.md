@@ -8,13 +8,13 @@ the ApplicationSets that turn each tenant file and each route file into
 objects. The platform's own Helm charts live here too; a team supplies a
 values file, and only the platform renders the charts with it.
 
-**State, 2026-11-28.** Built through milestone M3; the
+**State, 2026-11-29.** Built through milestone M3; the
 [glossary](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/GLOSSARY.md)
 explains the milestone names and the other project words. Comments in the
 files cite numbered claims such as C-28: those are the design's predictions,
 not a service's `claims.yaml`. The cluster is torn down between sessions on
 purpose, so nothing here is running now. Until M2b this repo drove
-Crossplane; that engine is retired, and its files are still in the tree
+Crossplane; that engine is retired and is on the `crossplane` branch
 ([The retired engine](#the-retired-engine)).
 
 **If you came to copy something.** Five pieces are small enough to lift. Each
@@ -60,15 +60,13 @@ charts/
 ├── system/                   the platform's chart: everything one tenant gets
 ├── claims/                   the platform's chart: a service's databases
 ├── route/                    the platform's chart: one route
-├── kyverno/                  vendored upstream chart 3.9.2, unmodified
-└── crossplane/               the retired engine's vendored chart; synced by nothing
+└── kyverno/                  vendored upstream chart 3.9.2, unmodified
 config-connector/             the operator, vendored unmodified (1.156.0), and the one ConfigConnector object
 edge/                         a small chart: namespace `edge`, Gateways `external` and `internal`
 environments/reference.yaml   the facts of this one environment, given to every chart
 kyverno/policies/             four validate-only ClusterPolicies
 scripts/check_charts.py       the pull-request check
 tests/charts/                 the check's must-fail and must-pass cases, and three fixture tenant files
-crossplane/                   the retired engine's manifests; synced by nothing
 .github/                      CODEOWNERS and workflows/charts.yml
 ```
 
@@ -398,8 +396,9 @@ relies on how GKE behaves. It is **cloud-neutral** if it names only
 Kubernetes, Helm, Argo CD and Kyverno APIs. **Mixed** means neutral in shape,
 with the Google lines named. Nothing in this project has been run on another
 cloud, so "cloud-neutral" says what a file names and nothing more. Read on
-2026-11-28, outside `crossplane/`, `charts/crossplane/` and the vendored
-`charts/kyverno/`. The `Chart.yaml` files and the READMEs are prose and have
+2026-11-28, outside the vendored `charts/kyverno/` and outside `crossplane/`
+and `charts/crossplane/`, the retired engine's files, which were on `main`
+until 2026-11-29. The `Chart.yaml` files and the READMEs are prose and have
 no row. The label key and the GitHub names are this build's, not Google's;
 the next section lists them.
 
@@ -454,7 +453,8 @@ There is one environment file, `environments/reference.yaml`, and the repo
 is written for that one build. The lists below are what is specific to it,
 for anyone reading or copying a part; they are not instructions for standing
 it up somewhere else. Counted with `git grep` on 2026-11-28, outside
-`crossplane/` and `charts/crossplane/`.
+`crossplane/` and `charts/crossplane/`, which were on `main` until
+2026-11-29.
 
 **The GitHub organisation.** 15 lines in `apps/`: 13 `repoURL` lines (one
 each in `config-connector.yaml`, `edge.yaml`, `kyverno.yaml` and
@@ -533,13 +533,23 @@ it was read from the reference project on 2026-09-22.
 
 ## The retired engine
 
-*Note, 2026-11-28.* The 39 tracked files under `crossplane/` and
-`charts/crossplane/` are the Crossplane engine that M2b retired. No
-Application in `apps/` syncs them, and they are kept for the record. The
-engine as it last ran is the branch
+*Note, 2026-11-29.* Until this date `main` also carried 39 files of the
+Crossplane engine that M2b retired, under `crossplane/` and
+`charts/crossplane/`. No Application in `apps/` synced them. They left
+`main` in `platform-config#48`. The engine as it last ran is the branch
 [`crossplane`](https://github.com/platform-factory/platform-config/tree/crossplane)
-(`dd6730c`), which is what a rebuild on the old engine reads
-(`apps/config-connector.yaml:10-12`). This README described that engine until
+at commit
+[`dd6730c`](https://github.com/platform-factory/platform-config/tree/dd6730c72beff7c51acb08ffcd81bc266ad0189f),
+which also holds the same 39 files; tag `crossplane-engine` marks that
+commit. That branch is what a rebuild on the old engine reads
+(`apps/config-connector.yaml:10-12`). The 39 files are also at tag
+`m2-close`. The vendored chart was Crossplane 2.3.5, from
+`https://charts.crossplane.io/stable/crossplane-2.3.5.tgz` (sha256
+`ad9b5005c9b9885ed7c7db712c1fa78643892782d5b3120aa6e101567d3fb698`, vendored
+2026-08-27). What a rebuild on the old engine needs outside this repo is in
+ADR-0017 decision 12 and in `platform-bootstrap`'s README.
+
+This README described that engine until
 `b6ec260`; the earlier text is in git history. Why the engine changed is
 ADR-0017 and the
 [M2b build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2b-engine-swap.md);
