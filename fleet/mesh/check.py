@@ -90,7 +90,7 @@ def validate(stages):
         for doc in stages["control"]
         if doc["kind"] in ("Role", "ClusterRole")
         for rule in doc["rules"]
-        if "gateway.networking.k8s.io" in rule["apiGroups"]
+        if any(group == "gateway.networking.k8s.io" for group in rule["apiGroups"])
     ]
     check(
         gateway_rules
