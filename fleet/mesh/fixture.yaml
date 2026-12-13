@@ -1,0 +1,96 @@
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: require-mtls
+  namespace: pf-mesh-test
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-one-principal
+  namespace: pf-mesh-test
+spec:
+  selector:
+    matchLabels:
+      app: hello-world
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/pf-mesh-test/sa/allowed"]
+      to:
+        - operation:
+            ports: ["8080"]
+            methods: ["GET"]
+            paths: ["/"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-world
+  namespace: pf-mesh-test
+spec:
+  type: ClusterIP
+  selector:
+    app: hello-world
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: probe-only
+  namespace: pf-mesh-test
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: pf-mesh-control
+      ports:
+        - {port: 15012, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchExpressions:
+              - key: k8s-app
+                operator: In
+                values: [kube-dns, node-local-dns]
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mesh-clients-only
+  namespace: pf-mesh-control
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: pf-mesh-test
+        - podSelector: {}
+      ports:
+        - {port: 15012, protocol: TCP}
