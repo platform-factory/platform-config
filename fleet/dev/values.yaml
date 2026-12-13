@@ -4,6 +4,9 @@ environment: development
 platformProjectId: ""
 approvedDomains: []
 
+# Protected platform configuration. Empty disables new controller installs.
+controllerRevision: "b64d60375e277b8f2a2922ed58214b8466abe845"
+
 # Keep release selection in Git. The installer must leave this field unset.
 # Platform-owned smoke fixture. Carries no domain data grants.
 releases:

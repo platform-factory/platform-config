@@ -1,0 +1,44 @@
+{{- if and .Values.controllerRevision .Values.releases }}
+{{- range $path := list "observability" "secrets" }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dev-{{ $path }}-bootstrap
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/platform-factory/platform-config.git
+    targetRevision: {{ $.Values.controllerRevision | quote }}
+    path: fleet/{{ $path }}
+    {{- if eq $path "observability" }}
+    helm:
+      valuesObject:
+        enabled: true
+        allowHelloWorld: false
+        export: {}
+    {{- else }}
+    directory:
+      include: install.yaml
+    {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ ternary "observability" "argocd" (eq $path "observability") }}
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - FailOnSharedResource=true
+      {{- if eq $path "observability" }}
+      - CreateNamespace=true
+      {{- end }}
+    retry:
+      limit: 5
+      backoff: {duration: 5s, factor: 2, maxDuration: 2m}
+{{- end }}
+{{- end }}

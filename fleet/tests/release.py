@@ -39,7 +39,8 @@ def check_resources(rendered, workload):
     require(len(workload) == 2, "Expect exactly one Deployment and one Service")
     (deployment,) = select(workload, "Deployment")
     (service,) = select(workload, "Service")
-    (app,) = select(rendered, "Application")
+    (app,) = [app for app in select(rendered, "Application")
+              if app["metadata"]["name"] == "orders-hello-world"]
     domain = app["spec"]["destination"]["namespace"]
     for resource in workload:
         name = resource["metadata"]["name"]

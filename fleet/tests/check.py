@@ -24,6 +24,7 @@ RELEASE = {
     "image": IMAGE,
 }
 BASE = {
+    "controllerRevision": "",
     "platformProjectId": PLATFORM,
     "approvedDomains": [DOMAIN],
     "releases": [RELEASE],
@@ -65,6 +66,24 @@ def select(objects, kind):
 
 
 class Fleet(unittest.TestCase):
+    def test_platform_controllers(self):
+        revision = "a" * 40
+        apps = select(render(dict(BASE, controllerRevision=revision)), "Application")
+        self.assertEqual(len(apps), 3)
+        platform = {a["spec"]["source"]["path"]: a["spec"] for a in apps if a["spec"]["project"] == "default"}
+        self.assertEqual(set(platform), {"fleet/observability", "fleet/secrets"})
+        for spec in platform.values():
+            self.assertEqual(spec["source"]["targetRevision"], revision)
+            self.assertEqual(spec["source"]["repoURL"], "https://github.com/platform-factory/platform-config.git")
+            self.assertFalse(spec["syncPolicy"]["automated"]["prune"])
+        self.assertEqual(platform["fleet/secrets"]["source"]["directory"]["include"], "install.yaml")
+        collector = platform["fleet/observability"]
+        self.assertEqual(collector["destination"]["namespace"], "observability")
+        self.assertEqual(collector["source"]["helm"]["valuesObject"],
+                         {"enabled": True, "allowHelloWorld": False, "export": {}})
+        render(dict(BASE, controllerRevision="main"), invalid=True)
+        render(dict(BASE, approvedDomains=[dict(DOMAIN, name="observability")], releases=[]), invalid=True)
+
     def test_empty_root(self):
         # Explicitly empty release selection also works after activation in Git.
         self.assertEqual(render({"releases": []}), [])

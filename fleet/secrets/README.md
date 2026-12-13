@@ -1,6 +1,6 @@
 # Sealed Secrets for private development
 
-A platform operator can opt the development workload cluster into [Bitnami Sealed Secrets](https://github.com/bitnami/sealed-secrets/tree/v0.41.2). The automatic [child root](../dev/) leaves this directory alone. Use this pilot with disposable data only.
+A platform operator can opt the development workload cluster into [Bitnami Sealed Secrets](https://github.com/bitnami/sealed-secrets/tree/v0.41.2). The [child root](../dev/) installs the pinned manifest after the private pilot workload is healthy. Skip manual installation on a cluster managed by that root. Use this pilot with disposable data only.
 
 [install.yaml](install.yaml) creates a reserved namespace and a local Argo CD project and Application. Argo installs [chart 2.22.0](https://github.com/bitnami/sealed-secrets/releases/tag/helm-v2.22.0) with the controller image pinned by digest. The controller can read and manage Secrets in `orders` and `platform-sealed-secrets`. The only cluster-level permission granted to it is to check whether the Orders namespace exists. The CRD is cluster-wide. Both Services use ClusterIP. There is no ingress or grant to all authenticated users.
 

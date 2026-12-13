@@ -78,4 +78,4 @@ This pilot targets one private HTTP app. It does not configure a public gateway,
 
 ## Optional controllers
 
-The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The workload root leaves both disabled. Use synthetic telemetry and disposable test values until a destination and recovery process are in place.
+The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. After the private workload is healthy, local Argo CD installs both controllers. These are administrative changes. Review the entire pinned revision. The collector accepts no application traffic by default. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed. Use synthetic telemetry and disposable test values until a destination and recovery process are in place.
