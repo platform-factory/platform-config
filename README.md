@@ -1,17 +1,31 @@
 # Platform Factory workload configuration
 
-The [development cluster](fleet/) runs its own Argo CD. Management supplies the approved domains and their project IDs. A change to [release selection](fleet/dev/values.yaml) pins a workload repository revision and a scanned image digest. A developer can test the chart locally before opening a pull request.
+Each workload cluster runs its own Argo CD. [Management](https://github.com/platform-factory/platform-management) supplies the environment, project IDs and approved domains. The [fleet chart](fleet/) creates a namespace for each domain and deploys the releases selected for that environment.
+
+| Task | Files and checks |
+|---|---|
+| Select an image and workload revision | [Development](fleet/dev/values.yaml) or [staging](fleet/dev/values-staging.yaml). Both use the chart in `fleet/dev`. |
+| Check the workload | [Container profiles](fleet/containers/) and [release verification](fleet/README.md#verify) cover different stages of review. |
+| Inspect development controllers | [OpenTelemetry](fleet/observability/) and [Sealed Secrets](fleet/secrets/) use separate pinned sources. |
+| Understand service identity | The [Istio test](fleet/mesh/) used its own namespace and a second copy of the image. |
+
+[Trace a release](https://github.com/platform-factory/platform-factory/blob/main/docs/design/workload-delivery.md) to see how workload revisions and image digests fit together. Production is a chart option only. Management currently has no production target.
+
+[Which controls apply to a workload?](https://github.com/platform-factory/platform-factory/blob/main/docs/security.md)
+
+<details>
+<summary>Historical reference · single-cluster installation</summary>
 
 ## Earlier single-cluster build
 
-The apps, charts and ApplicationSets below belong to the original reference installation. Keep them separate from the development cluster root.
+The apps, charts and ApplicationSets below belong to the original reference installation. Keep them separate from management and all workload cluster roots.
 
 **State, 2026-11-29.** Built through milestone M3; the
-[glossary](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/GLOSSARY.md)
+[glossary](https://github.com/platform-factory/platform-factory/blob/main/docs/GLOSSARY.md)
 explains the milestone names and the other project words. Comments in the
 files cite numbered claims such as C-28: those are the design's predictions,
 not a service's `claims.yaml`. The cluster is torn down between sessions on
-purpose, so nothing here is running now. Until M2b this repo drove
+purpose. Until M2b this repo drove
 Crossplane; that engine is retired and is on the `crossplane` branch
 ([The retired engine](#the-retired-engine)).
 
@@ -279,9 +293,9 @@ behind, the `Fail` webhook blocks every write of a gated Config Connector kind
 ## Guards worth copying
 
 **A deleted file deletes no tenant**
-([ADR-0019](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/adr/0019-a-file-change-deletes-no-tenant-by-itself.md)
+([ADR-0019](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0019-a-file-change-deletes-no-tenant-by-itself.md)
 §1; the other ADRs cited here are in the same
-[folder](https://github.com/platform-factory/platform-factory-concept/tree/main/docs/adr)).
+[folder](https://github.com/platform-factory/platform-factory/tree/main/docs/adr)).
 The `systems` ApplicationSet owns every tenant's Application, and each of those owns a
 namespace. Four settings make a merge that removes or renames
 `apps/systems.yaml`, or renames `tenants/` in the systems repo, delete
@@ -307,7 +321,7 @@ while the file keeps its name. The old tenant's Application then renders the
 new name and prunes the old tenant's Applications, AppProject and Config
 Connector objects; the Namespace stays. A local rehearsal on 2026-10-27
 observed it
-([M2b build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2b-engine-swap.md),
+([M2b build log](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/m2b-engine-swap.md),
 case (x)). The `systems` repo's check refuses that edit (`name-matches-file`)
 but no passing check is required there, and the issue is open here as
 `platform-config#34`.
@@ -358,7 +372,7 @@ The check is advisory: see [What is not enforced](#what-is-not-built-or-not-enfo
 ### Run it offline
 
 The concept repository's
-[docs/TRY-IT.md](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/TRY-IT.md)
+[docs/TRY-IT.md](https://github.com/platform-factory/platform-factory/blob/main/docs/TRY-IT.md)
 runs these with Docker and no cloud account. Its step 1 clones the repos into
 one folder and builds the `pf-try` toolbox image (Python 3.12 with PyYAML,
 and Helm 3.19.4). Its step 2 renders one tenant file the way Argo CD does,
@@ -523,7 +537,7 @@ it was read from the reference project on 2026-09-22.
 - **Not here:** External Secrets Operator (left out of M3, ADR-0021 §16) and
   external-dns (replaced by wildcard DNS records, ADR-0021 §5).
 - **Tenants are separated against accidents, not attackers**
-  ([the tenant model](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/design/platform-pattern.md#the-tenant-model)).
+  ([the tenant model](https://github.com/platform-factory/platform-factory/blob/main/docs/design/platform-pattern.md#the-tenant-model)).
 
 ## The retired engine
 
@@ -546,9 +560,9 @@ ADR-0017 decision 12 and in `platform-bootstrap`'s README.
 This README described that engine until
 `b6ec260`; the earlier text is in git history. Why the engine changed is
 ADR-0017 and the
-[M2b build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2b-engine-swap.md);
+[M2b build log](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/m2b-engine-swap.md);
 what it did under Crossplane is the
-[M2 build log](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m2-paved-road.md).
+[M2 build log](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/m2-paved-road.md).
 
 ## Status
 
@@ -557,20 +571,14 @@ the routes, the Gateways, the edge policies, default-deny network policies
 and Pod Security labels for tenant namespaces, and per-database grants
 (closed 2026-11-03). What each milestone tested, and what broke, is in the
 concept repository's
-[build logs](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/README.md),
+[build logs](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/README.md),
 in particular
-[M3's](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m3-approval-boundary.md).
+[M3's](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/m3-approval-boundary.md).
 M4, the agent experiment, was designed and dropped before its agent run
-started ([M4's entry](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/build-log/m4-factory-slice.md)).
-
-This repo is one of the 14 in the
-[platform-factory](https://github.com/platform-factory) organisation; the
-design, the ADRs and the claims register are in
-[platform-factory-concept](https://github.com/platform-factory/platform-factory-concept).
+started ([M4's entry](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/m4-factory-slice.md)).
 
 ## Licence
 
-Apache-2.0. Designed by **Ronak Patel**
-([thecloudgeek LLC](https://github.com/thecloudgeek)) and built with AI coding
-agents under his direction. The attribution to keep is in [NOTICE](NOTICE),
-and [CITATION.cff](CITATION.cff) says how to cite it.
+[Platform Factory](https://github.com/platform-factory/platform-factory) · [How it was built](https://github.com/platform-factory/platform-factory/blob/main/docs/archive/README.md#how-this-was-built) · [Apache 2.0](LICENSE) · [Attribution](NOTICE) · [Citation](CITATION.cff)
+
+</details>

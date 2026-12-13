@@ -1,18 +1,12 @@
 # charts/system
 
-Everything one tenant gets, from its file in the `systems` repo (ADR-0012,
-ADR-0017).
+> **Single-cluster chart.** The management installer points workload clusters at [fleet](../../fleet/). This chart belongs to the earlier `apps/` root.
+
+This chart turns a [tenant file](https://github.com/platform-factory/systems/tree/main/tenants) into a namespace, access rules, cloud identity and Argo CD applications. Prepare the [service repository and team group](https://github.com/platform-factory/systems#onboarding-a-tenant) first.
 
 ## Why it is shaped this way
 
-Onboarding a tenant is one file (C-05). One recipe therefore has to reach
-every place a tenant must exist: its namespace, Argo CD's namespace, and
-Google Cloud. Under Crossplane that recipe was a Composition; from M2b it is
-this chart, rendered by an Application the `systems` ApplicationSet generates
-for each tenant file, in the platform's Argo CD project.
-
-The tenant file does not change, not one byte (ADR-0017 §3). It used to be
-applied as a `System` object; now it is read as values.
+Argo CD generates one application per tenant file. The chart reads that file as values. Earlier versions applied it directly as a Crossplane `System` resource. The [migration log](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/m2b-engine-swap.md) records how the project kept the same input format.
 
 ## The inputs, in order
 

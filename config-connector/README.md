@@ -1,5 +1,7 @@
 # config-connector
 
+> **Single-cluster installation.** The management pilot uses [namespaced Config Connector in management](https://github.com/platform-factory/platform-management). Keep this older cluster-mode installation separate.
+
 The cloud engine from M2b on (ADR-0017): Config Connector, which turns the
 objects `charts/system` and `charts/claims` render into Google Cloud
 resources.

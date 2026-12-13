@@ -2,7 +2,7 @@
 
 This chart runs a single [OpenTelemetry Collector Core 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/blob/v0.167.0/distributions/otelcol/manifest.yaml) in the workload cluster. It receives pushed OTLP metrics, logs and traces. The chart starts disabled. The [development root](../dev/) enables a private instance from a pinned revision. Skip manual installation when Argo CD manages it. Installing the chart without overrides creates no Kubernetes objects.
 
-Enabling the chart creates a dedicated service account with no token mount, a ConfigMap, one small Deployment, a ClusterIP Service and a NetworkPolicy. The Collector requests 50m CPU and 96 MiB of memory and is limited to 250m and 192 MiB. There is no ingress route, node agent, application instrumentation, long-term storage or dashboard. The [basic debug exporter](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/exporter/debugexporter/README.md#basic-verbosity) reports counts and Collector metadata in its logs. Use synthetic data for the trial.
+Enabling the chart creates a dedicated service account with no token mount, a ConfigMap, one small Deployment, a ClusterIP Service and a NetworkPolicy. The Collector requests 50m CPU and 96 MiB of memory and is limited to 250m and 192 MiB. The chart installs no ingress route, node agent, application instrumentation, long-term storage or dashboard. The [basic debug exporter](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/exporter/debugexporter/README.md#basic-verbosity) reports counts and Collector metadata in its logs. Use synthetic data for the trial.
 
 ## Local checks
 
@@ -39,6 +39,8 @@ For ongoing GitOps management, use a separate trusted Argo CD Application target
 ## Development sender
 
 The [development root](../dev/templates/controllers.yaml) sets `allowHelloWorld: true` and `enabled: true`. The chart grants OTLP ingress only from pods labeled `app.kubernetes.io/name: hello-world` in `orders` and adds the matching egress policy in `orders`. A standalone installation leaves the sender disabled by default. Enabling it requires permission to manage that policy. It leaves the application unchanged. The pilot uses cleartext in-cluster OTLP with label-based access and has no client authentication. Keep sensitive telemetry out of this path.
+
+The [instrumented development release](https://github.com/platform-factory/platform-config/pull/65) enabled `PF_TELEMETRY` in [the application overlay](https://github.com/platform-factory/hello-world/blob/b669cf6ec5ae0d649ace431949e3d9a87c66f117/k8s/dev/kustomization.yaml). The [collector counters](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/development-pilot.md#independent-releases) showed receipt of logs, metrics and spans during the test. The [rollback](https://github.com/platform-factory/platform-config/pull/66) restored the earlier application without its exporter. [A subsequent release](https://github.com/platform-factory/platform-config/pull/67) selected the instrumented build again. Check the selected workload revision and the collector separately. Aggregate counts alone cannot identify a request or show how long data was retained.
 
 A separately reviewed, instrumented Hello World release can use `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability.svc.cluster.local:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. OTLP/gRPC uses port 4317. Only explicitly emitted signals are collected. The health probe is excluded from the Service.
 

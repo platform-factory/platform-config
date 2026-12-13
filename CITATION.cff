@@ -2,14 +2,14 @@ cff-version: 1.2.0
 message: "If you use or build on this work, please cite it as below."
 type: software
 title: "Platform Factory: platform-config"
-abstract: "The Argo CD root of the Platform Factory reference implementation: an app-of-apps that installs and configures the shared platform layer (Config Connector, Kyverno, the edge Gateways, and the platform's own Helm charts for a tenant, its databases and its routes)."
+abstract: "Argo CD configuration for workload clusters, including domain namespaces, admission policies and environment-specific releases. The earlier single-cluster charts remain available separately."
 authors:
   - family-names: Patel
     given-names: Ronak
     affiliation: thecloudgeek LLC
     orcid: "https://orcid.org/0009-0002-3753-2193"
 repository-code: "https://github.com/platform-factory/platform-config"
-url: "https://github.com/platform-factory/platform-factory-concept"
+url: "https://github.com/platform-factory/platform-factory"
 license: Apache-2.0
 keywords:
   - Platform Factory
