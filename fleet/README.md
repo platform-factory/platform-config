@@ -68,6 +68,8 @@ kubectl --context "$DEV_CONTEXT" -n orders port-forward service/hello-world 8080
 
 From another terminal, verify `curl -fsS http://127.0.0.1:8080/` returns `Hello, World!` and `curl -fsS http://127.0.0.1:8080/healthz` returns `Healthy`. Compare the observed image ID with the approved artifact in addition to the response.
 
+The [live check](tests/live.sh) also compares the approved revision, registry digest, pod identity and admission policy against the development cluster. Run `bash fleet/tests/live.sh "$DEV_CONTEXT" "$DEV_PLATFORM_PROJECT"` from this checkout with kubectl, Python 3, PyYAML, jq and curl installed. It tries one server-side dry run with a rejected image and uses a temporary loopback port for both HTTP checks. Audit direct Google IAM grants separately.
+
 ## Removal and limits
 
 The installer and child root must leave pruning disabled. A change removing a declaration retains old resources, including an earlier group binding. Revoke grants explicitly on removal and verify effective access. For a group transfer, change the subject in place. For rollback restore the previous approved release revision and digest together.
