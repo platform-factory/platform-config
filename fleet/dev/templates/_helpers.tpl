@@ -1,23 +1,57 @@
 {{/* Every input affecting membership comes from the platform-controlled root. */}}
 {{- define "development.validate" -}}
+  {{- $env := .Values.environment -}}
+  {{- if ne $env (default "development" .Values.releaseEnvironment) -}}
+    {{- fail "select the release file matching the management environment" -}}
+  {{- end -}}
+  {{- if and (ne $env "development") .Values.controllerRevision -}}
+    {{- fail "the pilot controllers belong to development only" -}}
+  {{- end -}}
+  {{- $suffix := printf "-%s-platform" (include "fleet.overlay" .) -}}
+  {{- if and .Values.platformProjectId (not (hasSuffix $suffix .Values.platformProjectId)) -}}
+    {{- fail "platform project does not match the selected environment" -}}
+  {{- end -}}
+  {{- $prefix := trimSuffix "platform" .Values.platformProjectId -}}
   {{- $projects := dict -}}
   {{- $domains := dict -}}
   {{- range .Values.approvedDomains -}}
     {{- if empty $.Values.platformProjectId }}{{ fail "a provisioned domain requires platformProjectId" }}{{ end -}}
     {{- if or (hasPrefix "kube-" .name) (hasPrefix "gke-" .name) (hasPrefix "cnrm-" .name)
-              (hasPrefix "istio-" .name) (hasPrefix "platform-" .name)
+              (hasPrefix "istio-" .name) (hasPrefix "kgateway-" .name) (hasPrefix "platform-" .name)
               (has .name (list "argocd" "default" "environments" "kyverno" "gateways" "edge" "monitoring" "observability" "configconnector-operator-system" "cert-manager")) -}}
       {{- fail (printf "reserved namespace %s" .name) -}}
     {{- end -}}
     {{- if hasKey $domains .name }}{{ fail "duplicate domain" }}{{ end -}}
+    {{- if ne .projectId (printf "%s%s" $prefix .name) -}}
+      {{- fail "domain project must match the environment and domain" -}}
+    {{- end -}}
     {{- if or (eq $.Values.platformProjectId .projectId) (hasKey $projects .projectId) -}}
       {{- fail "each domain requires a distinct resource project" -}}
     {{- end -}}
     {{- $_ := set $projects .projectId .name -}}
     {{- $_ := set $domains .name .projectId -}}
   {{- end -}}
+  {{- $workloads := dict -}}
+  {{- $repositoryIds := dict -}}
+  {{- $applications := dict -}}
   {{- range .Values.releases -}}
+    {{- if ne $env (default "development" .environment) -}}
+      {{- fail "release belongs to a different environment" -}}
+    {{- end -}}
     {{- if not (hasKey $domains .domain) }}{{ fail "release has no approved domain" }}{{ end -}}
+    {{- $app := printf "%s-%s" .domain .name -}}
+    {{- if or (gt (len $app) 63) (hasKey $applications $app) (has $app (list "dev-observability-bootstrap" "dev-secrets-bootstrap" "workload-root")) -}}
+      {{- fail "invalid or conflicting Argo CD application name" -}}
+    {{- end -}}
+    {{- if or (eq .name "default") (eq .name .domain) (hasKey $workloads .name) (hasKey $repositoryIds .repositoryId) -}}
+      {{- fail "each workload requires a unique name and repository identity" -}}
+    {{- end -}}
+    {{- if ne (base (first (splitList "@" .image))) .name -}}
+      {{- fail "image repository must match workload name" -}}
+    {{- end -}}
+    {{- $_ := set $applications $app true -}}
+    {{- $_ := set $workloads .name true -}}
+    {{- $_ := set $repositoryIds .repositoryId true -}}
     {{- $expected := printf "%s@%s.iam.gserviceaccount.com" .name (get $domains .domain) -}}
     {{- if and .serviceAccountEmail (ne .serviceAccountEmail $expected) -}}
       {{- fail "cloud service account must belong to the workload in the domain project" -}}
@@ -25,7 +59,22 @@
   {{- end -}}
 {{- end -}}
 
-{{- define "development.labels" -}}
-platform.thecloudgeek.io/domain: {{ . | quote }}
-platform.thecloudgeek.io/environment: development
+{{- define "fleet.overlay" -}}
+{{- get (dict "development" "dev" "staging" "staging" "production" "prod") .Values.environment -}}
+{{- end -}}
+
+{{- define "fleet.labels" -}}
+platform.thecloudgeek.io/domain: {{ .domain | quote }}
+platform.thecloudgeek.io/environment: {{ .environment }}
+{{- end -}}
+
+{{- define "fleet.stateless" -}}
+- expression: >-
+    has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+    (!has(variables.pod.volumes) || variables.pod.volumes.size() == 0) &&
+    (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+    variables.pod.containers.all(c,
+      (!has(c.envFrom) || c.envFrom.size() == 0) &&
+      (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
+  message: The stateless pilot does not mount credentials or load values from sibling resources.
 {{- end -}}

@@ -28,7 +28,7 @@ The local profiles intentionally accept a small subset of Kubernetes. A bundle i
 
 Each container sets positive CPU requests and limits in millicores (`m`) and memory in mebibytes (`Mi`). Requests cannot exceed limits. For this small local profile, the limits are capped at 1000m and 1024Mi per container. Cluster quota and actual capacity are checked separately.
 
-The checker rejects unknown fields and extra resources, including infrastructure declarations for VMs, functions or networks, plus Secrets, service accounts, RBAC, sidecars, volumes, host access, environment variables, command overrides and annotations. It cannot verify repository ownership, image contents, cloud IAM or runtime behavior. The release review, image scanning and Kubernetes admission checks remain separate.
+The checker rejects unknown fields and extra resources, including infrastructure declarations for VMs, functions or networks, plus Secrets, service accounts, RBAC, sidecars, volumes, host access, command overrides and annotations. The sole accepted environment setting is the literal `PF_TELEMETRY=enabled` for the Orders Hello World HTTP fixture. Secret references remain forbidden. The checker cannot verify repository ownership, image contents, cloud IAM or runtime behavior. The release review, image scanning and Kubernetes admission checks remain separate.
 
 ## Test without infrastructure
 

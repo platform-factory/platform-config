@@ -2,6 +2,8 @@
 {{- $release := . }}
 {{- $app := printf "%s-%s" .domain .name }}
 {{- $repo := printf "https://github.com/platform-factory/%s" .name }}
+{{- $profile := default "http" .profile }}
+{{- $labels := dict "domain" .domain "environment" $.Values.environment }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -9,7 +11,7 @@ metadata:
   name: {{ .name | quote }}
   namespace: {{ .domain | quote }}
   labels:
-    {{- include "development.labels" .domain | nindent 4 }}
+    {{- include "fleet.labels" $labels | nindent 4 }}
     app.kubernetes.io/name: {{ .name | quote }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
@@ -41,8 +43,14 @@ spec:
   clusterResourceBlacklist:
     - {group: "*", kind: "*"}
   namespaceResourceWhitelist:
+    {{- if has $profile (list "http" "worker") }}
     - {group: apps, kind: Deployment}
+    {{- if eq $profile "http" }}
     - {group: "", kind: Service}
+    {{- end }}
+    {{- else }}
+    - {group: batch, kind: {{ ternary "Job" "CronJob" (eq $profile "job") }}}
+    {{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -50,7 +58,7 @@ metadata:
   name: {{ $app }}
   namespace: argocd
   labels:
-    {{- include "development.labels" .domain | nindent 4 }}
+    {{- include "fleet.labels" $labels | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
     argocd.argoproj.io/sync-wave: "1"
@@ -64,17 +72,21 @@ spec:
   source:
     repoURL: {{ $repo | quote }}
     targetRevision: {{ .revision | quote }}
-    path: k8s/dev
+    path: k8s/{{ include "fleet.overlay" $ }}
   syncPolicy:
+    {{- if and (ne $.Values.environment "production") (ne $profile "job") }}
     automated:
       selfHeal: true
       prune: false
+    {{- end }}
     syncOptions:
       - FailOnSharedResource=true
+    {{- if and (ne $.Values.environment "production") (ne $profile "job") }}
     retry:
       limit: 5
       backoff:
         duration: 5s
         factor: 2
         maxDuration: 2m
+    {{- end }}
 {{- end }}

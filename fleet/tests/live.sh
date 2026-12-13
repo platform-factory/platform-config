@@ -4,19 +4,33 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-[[ $# == 2 && -n $1 && $2 =~ ^[a-z][a-z0-9-]+-dev-platform$ ]] ||
-  fail "Usage: $0 DEV_CONTEXT PLATFORM_PROJECT_ID"
+[[ ( $# == 2 || $# == 3 ) && -n $1 ]] || fail "Usage: $0 CONTEXT PLATFORM_PROJECT_ID [development|staging]"
+environment=${3:-development}
+case "$environment" in
+  development) overlay=dev; file=values.yaml ;;
+  staging) overlay=staging; file="values-staging.yaml" ;;
+  *) fail "Unsupported smoke-test environment" ;;
+esac
+[[ $2 =~ ^[a-z][a-z0-9-]+-${overlay}-platform$ ]] || fail "Unexpected platform project"
 k=(kubectl --context="$1")
 project=$2
 orders=${project%-platform}-orders
-cluster=gke_${project}_us-central1_dev-primary
+cluster=gke_${project}_us-central1_${overlay}-primary
 [[ $("${k[@]}" config view --minify -o 'jsonpath={.contexts[0].context.cluster}') == "$cluster" ]] ||
   fail "Expected kubeconfig cluster $cluster"
 
-values="$(dirname "$0")/../dev/values.yaml"
+values="$(dirname "$0")/../dev/$file"
 release=$("${PYTHON:-python3}" -c 'import json,sys,yaml
-r, = yaml.safe_load(open(sys.argv[1]))["releases"]
-print(json.dumps(r))' "$values")
+v = yaml.safe_load(open(sys.argv[1]))
+if v.get("releaseEnvironment", "development") != sys.argv[2]:
+    sys.exit("Wrong release file for selected environment")
+entries = [x for x in v["releases"] if x["name"] == "hello-world" and x["domain"] == "orders"]
+if len(entries) != 1:
+    sys.exit("Expected exactly one approved Orders Hello World release")
+r = entries[0]
+if r.get("environment", "development") != sys.argv[2]:
+    sys.exit("Wrong workload environment")
+print(json.dumps(r))' "$values" "$environment")
 jq -e '.approved == true and .domain == "orders" and .name == "hello-world" and
   .serviceAccountEmail == null and (.revision | test("^[a-f0-9]{40}$")) and
   (.image | test("@sha256:[a-f0-9]{64}$"))' <<<"$release" >/dev/null || fail "Invalid pilot release"
@@ -26,6 +40,7 @@ verify() {
   shift 2
   "${k[@]}" -n "$namespace" get "$@" -o json --request-timeout=20s |
     jq -e --argjson r "$release" --arg project "$project" --arg orders "$orders" \
+      --arg environment "$environment" --arg overlay "$overlay" \
       "$predicate" >/dev/null || fail "Verification failed for $namespace $*"
 }
 healthy='.status.sync.status == "Synced" and .status.health.status == "Healthy" and
@@ -33,17 +48,19 @@ healthy='.status.sync.status == "Synced" and .status.health.status == "Healthy" 
 verify argocd "$healthy"' and .spec.destination.namespace == "argocd" and
   .spec.source.repoURL == "https://github.com/platform-factory/platform-config.git" and
   .spec.source.path == "fleet/dev" and .spec.source.targetRevision == "main" and
-  (.spec.source.helm.valuesObject | .platformProjectId == $project and .environment == "development"
+  ((.spec.source.helm.valueFiles // []) == (if $overlay == "dev" then [] else ["values-staging.yaml"] end)) and
+  (.spec.source.helm.valuesObject | .platformProjectId == $project and .environment == $environment
     and any(.approvedDomains[]; .name == "orders" and .projectId == $orders and .ready == true))' \
   applications.argoproj.io/workload-root
 verify argocd "$healthy"' and .spec.destination.namespace == "orders" and
   .spec.source.repoURL == "https://github.com/platform-factory/hello-world" and
-  .spec.source.path == "k8s/dev" and .spec.source.targetRevision == $r.revision and
+  .spec.source.path == ("k8s/" + $overlay) and .spec.source.targetRevision == $r.revision and
   .status.sync.revision == $r.revision and
   .metadata.annotations["platform.thecloudgeek.io/image"] == $r.image and
   .metadata.annotations["platform.thecloudgeek.io/repository-id"] == $r.repositoryId' \
   applications.argoproj.io/orders-hello-world
 verify orders '.metadata.annotations["platform.thecloudgeek.io/domain-project"] == $orders and
+  .metadata.labels["platform.thecloudgeek.io/environment"] == $environment and
   .metadata.annotations["platform.thecloudgeek.io/platform-project"] == $project' namespace/orders
 # Direct Google IAM grants must be audited independently.
 verify orders '.automountServiceAccountToken == false and

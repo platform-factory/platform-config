@@ -71,7 +71,7 @@ def resources(spec):
         )
 
 
-def pod_template(template, name, image, kind):
+def pod_template(template, name, image, kind, namespace):
     fields(template, "template", "metadata spec")
     require(
         template["metadata"] == {"labels": {LABEL: name}},
@@ -108,8 +108,17 @@ def pod_template(template, name, image, kind):
     )
     extra = " ports readinessProbe" if kind == "http" else ""
     c = fields(
-        containers[0], "container", "name image securityContext resources" + extra
+        containers[0],
+        "container",
+        "name image securityContext resources" + extra,
+        "env",
     )
+    if "env" in c:
+        require(
+            (namespace, name, kind) == ("orders", "hello-world", "http")
+            and c["env"] == [{"name": "PF_TELEMETRY", "value": "enabled"}],
+            "Only the Hello World telemetry switch is supported",
+        )
     require(c["image"] == image, "Image differs from approved digest")
     require(
         isinstance(c["name"], str)
@@ -192,7 +201,9 @@ def review(data, kind, namespace, name, image):
             "configconnector-operator-system",
             "kyverno",
         )
-        and not namespace.startswith(("kube-", "gke-", "cnrm-", "istio-", "platform-")),
+        and not namespace.startswith(
+            ("kube-", "gke-", "cnrm-", "istio-", "kgateway-", "platform-")
+        ),
         "Reserved namespace",
     )
     require(
@@ -255,7 +266,7 @@ def review(data, kind, namespace, name, image):
         template = job_template(
             fields(cron["jobTemplate"], "jobTemplate", "spec")["spec"]
         )
-    pod_template(template, name, image, kind)
+    pod_template(template, name, image, kind, namespace)
 
 
 def main():

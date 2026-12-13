@@ -1,0 +1,4 @@
+# The installer supplies environment and project membership separately.
+releaseEnvironment: staging
+controllerRevision: ""
+releases: []

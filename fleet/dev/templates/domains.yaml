@@ -6,7 +6,7 @@ kind: Namespace
 metadata:
   name: {{ .name | quote }}
   labels:
-    {{- include "development.labels" .name | nindent 4 }}
+    {{- include "fleet.labels" (dict "domain" .name "environment" $.Values.environment) | nindent 4 }}
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
   annotations:

@@ -1,13 +1,12 @@
-"""Render trusted and rejected development registrations without a Kubernetes cluster."""
+"""Render trusted and rejected placements without a Kubernetes cluster."""
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import unittest
+from pathlib import Path
 
 import yaml
-
 
 CHART = Path(__file__).resolve().parents[1] / "dev"
 DOMAIN = {"name": "orders", "projectId": "example-dev-orders", "ready": True}
@@ -31,7 +30,7 @@ BASE = {
 }
 
 
-def render(values, *, invalid=False):
+def render(values, *, invalid=False, value_file=None):
     proc = subprocess.run(
         [
             os.getenv("HELM", "helm"),
@@ -42,6 +41,7 @@ def render(values, *, invalid=False):
             "argocd",
             "--kube-version",
             "1.34.0",
+            *(["-f", str(value_file)] if value_file else []),
             "-f",
             "-",
         ],
@@ -65,24 +65,186 @@ def select(objects, kind):
     return [obj for obj in objects if obj["kind"] == kind]
 
 
+def placement(environment):
+    suffix = {"development": "dev", "staging": "staging", "production": "prod"}[
+        environment
+    ]
+    return {
+        "environment": environment,
+        "platformProjectId": f"example-{suffix}-platform",
+        "approvedDomains": [dict(DOMAIN, projectId=f"example-{suffix}-orders")],
+    }
+
+
+def registration(name, profile, repository_id, domain="orders"):
+    return dict(
+        RELEASE,
+        domain=domain,
+        name=name,
+        profile=profile,
+        repositoryId=str(repository_id),
+        image=IMAGE.replace("hello-world", name),
+    )
+
+
+class Placements(unittest.TestCase):
+    def test_explicit_environment_selection(self):
+        for env, overlay in (("staging", "staging"), ("production", "prod")):
+            with self.subTest(environment=env):
+                child = placement(env)
+                path = CHART / f"values-{env}.yaml"
+                # The real handoff must clear both development defaults.
+                config = yaml.safe_load(path.read_text())
+                self.assertEqual(config["releaseEnvironment"], env)
+                self.assertEqual(config["controllerRevision"], "")
+                self.assertIn("releases", config)
+                for entry in config["releases"]:
+                    self.assertEqual(entry["environment"], env)
+                render(child, invalid=True)
+                render(placement("development"), value_file=path, invalid=True)
+                blank = render(dict(child, releases=[]), value_file=path)
+                self.assertFalse(select(blank, "Application"))
+                self.assertFalse(select(blank, "ServiceAccount"))
+                release = dict(RELEASE, environment=env, profile="http")
+                docs = render(dict(child, releases=[release]), value_file=path)
+                (app,) = select(docs, "Application")
+                self.assertEqual(app["spec"]["source"]["path"], "k8s/" + overlay)
+                self.assertEqual(
+                    app["spec"]["source"]["targetRevision"], RELEASE["revision"]
+                )
+                annotations = app["metadata"]["annotations"]
+                self.assertEqual(annotations["platform.thecloudgeek.io/image"], IMAGE)
+                self.assertEqual(
+                    annotations["platform.thecloudgeek.io/repository-id"],
+                    RELEASE["repositoryId"],
+                )
+                self.assertEqual(
+                    "automated" in app["spec"]["syncPolicy"], env != "production"
+                )
+                (ns,) = select(docs, "Namespace")
+                self.assertEqual(
+                    ns["metadata"]["labels"]["platform.thecloudgeek.io/environment"],
+                    env,
+                )
+                (account,) = select(docs, "ServiceAccount")
+                self.assertEqual(
+                    account["metadata"]["annotations"][
+                        "platform.thecloudgeek.io/workload-pool"
+                    ],
+                    child["platformProjectId"] + ".svc.id.goog",
+                )
+                for bad in (
+                    {"releases": [RELEASE]},
+                    {"platformProjectId": PLATFORM},
+                    {"approvedDomains": [DOMAIN]},
+                    {"controllerRevision": "a" * 40},
+                ):
+                    render(child | bad, invalid=True, value_file=path)
+
+    def test_multi_domain_profiles(self):
+        worker = registration("processing", "worker", 27)
+        job = registration("settlement", "job", 28)
+        cron = registration("summary", "cronjob", 29)
+        other = registration("capture", "http", 30, "payments")
+        docs = render(
+            dict(
+                BASE,
+                releases=[RELEASE, worker, job, cron, other],
+                approvedDomains=[
+                    DOMAIN,
+                    dict(DOMAIN, name="payments", projectId="example-dev-payments"),
+                ],
+            )
+        )
+        expected = {
+            "orders-hello-world": {"Deployment", "Service"},
+            "orders-processing": {"Deployment"},
+            "orders-settlement": {"Job"},
+            "orders-summary": {"CronJob"},
+            "payments-capture": {"Deployment", "Service"},
+        }
+        apps = {a["metadata"]["name"]: a["spec"] for a in select(docs, "Application")}
+        self.assertEqual(apps.keys(), expected.keys())
+        self.assertNotIn("automated", apps["orders-settlement"]["syncPolicy"])
+        for project in select(docs, "AppProject"):
+            key = project["metadata"]["name"]
+            spec = project["spec"]
+            self.assertEqual(
+                {x["kind"] for x in spec["namespaceResourceWhitelist"]}, expected[key]
+            )
+            self.assertEqual(spec["sourceRepos"], [apps[key]["source"]["repoURL"]])
+            self.assertEqual(spec["destinations"], [apps[key]["destination"]])
+            self.assertEqual(apps[key]["destination"]["namespace"], key.split("-")[0])
+        policies = {
+            p["metadata"]["name"].split(".platform.")[0]: p["spec"]
+            for p in select(docs, "ValidatingAdmissionPolicy")
+        }
+        self.assertEqual(len(policies), 6)
+        self.assertEqual(len(select(docs, "ValidatingAdmissionPolicyBinding")), 6)
+        for key, approved in (
+            ("deployments.orders", [RELEASE, worker]),
+            ("deployments.payments", [other]),
+            ("jobs.orders", [job, cron]),
+        ):
+            spec = policies[key]
+            images = next(v for v in spec["variables"] if v["name"] == "images")
+            self.assertEqual(
+                json.loads(images["expression"]),
+                {r["name"]: r["image"] for r in approved},
+            )
+            self.assertIn("envFrom", str(spec["validations"]))
+            self.assertIn("valueFrom", str(spec["validations"]))
+        self.assertNotIn("processing", str(policies["services.orders"]))
+        self.assertNotIn("hello-world", str(policies["services.payments"]))
+        self.assertIn("cronjob-controller", str(policies["jobs.orders"]))
+
+    def test_reused_workload_and_repository_ids_are_denied(self):
+        for r in (
+            registration("other", "worker", RELEASE["repositoryId"]),
+            registration("hello-world", "worker", 22),
+            registration("default", "http", 23),
+            registration("orders", "http", 24),
+            registration("invalid", "vm", 25),
+            dict(registration("worker", "worker", 26), image=IMAGE),
+        ):
+            with self.subTest(release=r):
+                render(dict(BASE, releases=[RELEASE, r]), invalid=True)
+
+
 class Fleet(unittest.TestCase):
     def test_platform_controllers(self):
         revision = "a" * 40
         apps = select(render(dict(BASE, controllerRevision=revision)), "Application")
         self.assertEqual(len(apps), 3)
-        platform = {a["spec"]["source"]["path"]: a["spec"] for a in apps if a["spec"]["project"] == "default"}
+        platform = {
+            a["spec"]["source"]["path"]: a["spec"]
+            for a in apps
+            if a["spec"]["project"] == "default"
+        }
         self.assertEqual(set(platform), {"fleet/observability", "fleet/secrets"})
         for spec in platform.values():
             self.assertEqual(spec["source"]["targetRevision"], revision)
-            self.assertEqual(spec["source"]["repoURL"], "https://github.com/platform-factory/platform-config.git")
+            self.assertEqual(
+                spec["source"]["repoURL"],
+                "https://github.com/platform-factory/platform-config.git",
+            )
             self.assertFalse(spec["syncPolicy"]["automated"]["prune"])
-        self.assertEqual(platform["fleet/secrets"]["source"]["directory"]["include"], "install.yaml")
+        self.assertEqual(
+            platform["fleet/secrets"]["source"]["directory"]["include"], "install.yaml"
+        )
         collector = platform["fleet/observability"]
         self.assertEqual(collector["destination"]["namespace"], "observability")
-        self.assertEqual(collector["source"]["helm"]["valuesObject"],
-                         {"enabled": True, "allowHelloWorld": False, "export": {}})
+        self.assertEqual(
+            collector["source"]["helm"]["valuesObject"],
+            {"enabled": True, "allowHelloWorld": True, "export": {}},
+        )
         render(dict(BASE, controllerRevision="main"), invalid=True)
-        render(dict(BASE, approvedDomains=[dict(DOMAIN, name="observability")], releases=[]), invalid=True)
+        render(
+            dict(
+                BASE, approvedDomains=[dict(DOMAIN, name="observability")], releases=[]
+            ),
+            invalid=True,
+        )
 
     def test_empty_root(self):
         # Explicitly empty release selection also works after activation in Git.
@@ -248,6 +410,9 @@ class Fleet(unittest.TestCase):
             {"name": "argocd"},
             {"name": "default"},
             {"name": "kube-system"},
+            {"name": "kgateway-system"},
+            {"name": "istio-system"},
+            {"name": "edge"},
             {"name": "bad!"},
             {"ready": False},
             {"ready": "true"},
