@@ -1,6 +1,6 @@
 # Development workload cluster
 
-The management installer points the child Argo CD root at [fleet/dev](dev/) in this repository. The chart is intentionally empty until management confirms an environment and a domain. The existing `apps/` directory belongs to the earlier single-cluster build. Keep it off the child and management roots.
+The management installer points the child Argo CD root at [fleet/dev](dev/) in this repository. The chart rejects a pinned release until management supplies the corresponding approved domain. With no domain and an empty release list it renders nothing. The existing `apps/` directory belongs to the earlier single-cluster build. Keep it off the child and management roots.
 
 ## Handoff
 
@@ -15,7 +15,9 @@ approvedDomains:
     ready: true
 ```
 
-Supply `ready` only after the project, Shared VPC attachment, cluster and applicable grants have been verified. Management owns these inputs. The Helm chart checks their shape and uniqueness. It cannot prove a cloud operation succeeded. Leave `releases` out of the installer. Local Argo CD reads that list from [values.yaml](dev/values.yaml) so a workload promotion is independent of management.
+Management supplies `ready` after verifying the domain project and cluster. Standard provisioning also checks the Shared VPC attachment and applicable grants. The [reservation option](https://github.com/platform-factory/platform-management#private-test-with-a-reserved-orders-project) permits only the data-free pilot while domain billing and attachment are deferred. Before reviewing a data request, check billing and the Shared VPC host in Google Cloud. The same `ready` value appears in both modes.
+
+Leave `releases` out of the installer. Local Argo CD reads that list from [values.yaml](dev/values.yaml) so a workload promotion is independent of management.
 
 Each approved domain gets a namespace, restricted Pod Security, quotas, ingress and egress denial, and narrow DNS and GKE metadata egress. There is no ingress, public listener or database access by default. A domain without a release rejects Deployments and Services. Kubernetes 1.31 or later with [validating admission policies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) and enforced NetworkPolicy is required.
 
@@ -46,7 +48,7 @@ The service account uses the GKE project’s [Workload Identity Federation pool]
 Use Helm 3, Python 3.10+ and PyYAML. Set `HELM` if the Helm binary is outside the command search path. Run from the repository root.
 
 ```sh
-helm lint fleet/dev
+helm lint fleet/dev --set-json 'releases=[]'
 python3 fleet/tests/check.py
 ```
 
