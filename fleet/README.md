@@ -79,3 +79,7 @@ This pilot targets one private HTTP app. It does not configure a public gateway,
 ## Optional controllers
 
 The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. After the private workload is healthy, local Argo CD installs both controllers. These are administrative changes. Review the entire pinned revision. The collector accepts no application traffic by default. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed. Use synthetic telemetry and disposable test values until a destination and recovery process are in place.
+
+## Container workloads
+
+The [offline workload review](containers/) checks HTTP services, workers, Jobs and CronJobs against a trusted namespace, service account and approved digest. Its small development defaults apply to this check. The live release chart remains limited to Hello World.

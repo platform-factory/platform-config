@@ -1,0 +1,280 @@
+"""Review one rendered development workload locally. Never render or deploy it here."""
+
+import argparse
+import re
+import sys
+
+import yaml
+
+LABEL = "app.kubernetes.io/name"
+KINDS = {
+    "http": {"Deployment": "apps/v1", "Service": "v1"},
+    "worker": {"Deployment": "apps/v1"},
+    "job": {"Job": "batch/v1"},
+    "cronjob": {"CronJob": "batch/v1"},
+}
+MAX_BYTES = 65536
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+class StrictLoader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        require(not self.check_event(yaml.AliasEvent), "YAML aliases are unsupported")
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):
+        require(
+            all(k.tag == "tag:yaml.org,2002:str" for k, _ in node.value),
+            "Use plain string keys without YAML merges",
+        )
+        result = super().construct_mapping(node, deep=deep)
+        require(len(result) == len(node.value), "Expected unique string keys")
+        return result
+
+
+def fields(obj, path, required, optional=""):
+    keys = set(required.split())
+    require(
+        isinstance(obj, dict) and keys <= obj.keys() <= keys.union(optional.split()),
+        f"Unexpected or missing fields in {path}. Required: {required}. Optional: {optional or 'none'}",
+    )
+    return obj
+
+
+def integer(value, low, high, field):
+    require(
+        type(value) is int and low <= value <= high,
+        f"Expected {low}..{high} for {field}",
+    )
+
+
+def resources(spec):
+    fields(spec, "resources", "requests limits")
+    for key in spec:
+        fields(spec[key], key, "cpu memory")
+    for key, unit, ceiling in (("cpu", "m", 1000), ("memory", "Mi", 1024)):
+        values = []
+        for section in ("requests", "limits"):
+            raw = spec[section][key]
+            require(
+                isinstance(raw, str) and re.fullmatch(r"[1-9][0-9]{0,3}" + unit, raw),
+                f"Use a positive {key} amount in {unit} for {section}",
+            )
+            values.append(int(raw[: -len(unit)]))
+        require(
+            values[0] <= values[1] <= ceiling,
+            f"Require {key} request <= limit <= {ceiling}{unit}",
+        )
+
+
+def pod_template(template, name, image, kind):
+    fields(template, "template", "metadata spec")
+    require(
+        template["metadata"] == {"labels": {LABEL: name}},
+        "Unexpected pod labels or metadata",
+    )
+    batch = kind in ("job", "cronjob")
+    pod = fields(
+        template["spec"],
+        "pod",
+        "serviceAccountName automountServiceAccountToken securityContext containers",
+        "restartPolicy",
+    )
+    require(
+        pod["serviceAccountName"] == name
+        and pod["automountServiceAccountToken"] is False,
+        "Use the approved workload account with token automount disabled",
+    )
+    require(
+        pod.get("restartPolicy", "Always") == ("Never" if batch else "Always"),
+        "Invalid restart policy",
+    )
+    security = fields(
+        pod["securityContext"], "pod security", "runAsNonRoot seccompProfile"
+    )
+    require(
+        security["runAsNonRoot"] is True
+        and security["seccompProfile"] == {"type": "RuntimeDefault"},
+        "Require non-root and RuntimeDefault seccomp",
+    )
+    containers = pod["containers"]
+    require(
+        isinstance(containers, list) and len(containers) == 1,
+        "Expect exactly one container",
+    )
+    extra = " ports readinessProbe" if kind == "http" else ""
+    c = fields(
+        containers[0], "container", "name image securityContext resources" + extra
+    )
+    require(c["image"] == image, "Image differs from approved digest")
+    require(
+        isinstance(c["name"], str)
+        and re.fullmatch("[a-z][a-z0-9-]{0,61}[a-z0-9]|[a-z]", c["name"]),
+        "Invalid container name",
+    )
+    sc = fields(
+        c["securityContext"],
+        "container security",
+        "allowPrivilegeEscalation readOnlyRootFilesystem capabilities",
+        "privileged",
+    )
+    require(
+        sc["allowPrivilegeEscalation"] is False
+        and sc.get("privileged", False) is False
+        and sc["readOnlyRootFilesystem"] is True
+        and sc["capabilities"] == {"drop": ["ALL"]},
+        "Require a read-only container without privileges or capabilities",
+    )
+    resources(c["resources"])
+    if kind == "http":
+        require(
+            c["ports"] == [{"name": "http", "containerPort": 8080}]
+            and c["readinessProbe"]
+            == {"httpGet": {"path": "/healthz", "port": "http"}},
+            "Expected HTTP on 8080 and /healthz readiness",
+        )
+
+
+def job_template(spec):
+    fields(
+        spec,
+        "job",
+        "template backoffLimit activeDeadlineSeconds",
+        "parallelism completions",
+    )
+    for key in ("parallelism", "completions"):
+        integer(spec.get(key, 1), 1, 1, key)
+    integer(spec["backoffLimit"], 0, 3, "backoffLimit")
+    integer(spec["activeDeadlineSeconds"], 1, 3600, "activeDeadlineSeconds")
+    return spec["template"]
+
+
+def schedule(value):
+    parts = value.split() if isinstance(value, str) else []
+    require(len(parts) == 5, "Expected a five-field schedule")
+    for token, low, high in zip(
+        parts, (0, 0, 1, 1, 0), (59, 23, 31, 12, 6), strict=True
+    ):
+        if token == "*":
+            continue
+        require(
+            re.fullmatch(r"(?:[*]/)?[0-9]{1,2}", token),
+            "Each schedule field should be an integer, * or */N",
+        )
+        if token.startswith("*/"):
+            integer(int(token[2:]), 1, high, "schedule step")
+        else:
+            integer(int(token), low, high, "schedule field")
+
+
+def review(data, kind, namespace, name, image):
+    require(0 < len(data) <= MAX_BYTES, "Expected at most 64 KiB of rendered YAML")
+    for slug in (name, namespace):
+        require(
+            len(slug) <= 40 and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", slug),
+            "Invalid approved name or namespace",
+        )
+    require(
+        namespace
+        not in (
+            "default",
+            "argocd",
+            "observability",
+            "environments",
+            "monitoring",
+            "cert-manager",
+            "edge",
+            "gateways",
+            "configconnector-operator-system",
+            "kyverno",
+        )
+        and not namespace.startswith(("kube-", "gke-", "cnrm-", "istio-", "platform-")),
+        "Reserved namespace",
+    )
+    require(
+        re.fullmatch(
+            r"[a-z0-9][a-z0-9.-]+(?:/[a-z0-9][a-z0-9._-]*)+/"
+            + re.escape(name)
+            + r"@sha256:[a-f0-9]{64}",
+            image,
+        ),
+        "Expected approved repository and SHA-256 digest",
+    )
+    objects = {}
+    try:
+        for obj in yaml.load_all(data, Loader=StrictLoader):
+            fields(obj, "document", "apiVersion kind metadata spec")
+            key = obj["kind"]
+            require(
+                isinstance(key, str)
+                and key not in objects
+                and KINDS[kind].get(key) == obj["apiVersion"],
+                f"Unexpected, duplicate or unsupported resource for {kind}",
+            )
+            require(
+                obj["metadata"] == {"name": name, "namespace": namespace},
+                "Unexpected identity or metadata",
+            )
+            objects[key] = obj["spec"]
+    except (yaml.YAMLError, RecursionError, UnicodeError) as exc:
+        raise ValueError("Invalid rendered YAML") from exc
+    require(objects.keys() == KINDS[kind].keys(), f"Incomplete {kind} bundle")
+    labels = {LABEL: name}
+    if kind == "http":
+        service = {
+            "type": "ClusterIP",
+            "selector": labels,
+            "ports": [{"name": "http", "port": 80, "targetPort": "http"}],
+        }
+        require(
+            objects["Service"] == service,
+            "Expected the matching private ClusterIP Service",
+        )
+    if kind in ("http", "worker"):
+        deploy = fields(
+            objects["Deployment"], "deployment", "replicas selector template"
+        )
+        integer(deploy["replicas"], 1, 1, "replicas")
+        require(
+            deploy["selector"] == {"matchLabels": labels},
+            "Deployment selector differs from workload",
+        )
+        template = deploy["template"]
+    elif kind == "job":
+        template = job_template(objects["Job"])
+    else:
+        cron = fields(
+            objects["CronJob"], "cronjob", "schedule concurrencyPolicy jobTemplate"
+        )
+        require(cron["concurrencyPolicy"] == "Forbid", "Overlapping runs are forbidden")
+        schedule(cron["schedule"])
+        template = job_template(
+            fields(cron["jobTemplate"], "jobTemplate", "spec")["spec"]
+        )
+    pod_template(template, name, image, kind)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kind", choices=KINDS, required=True)
+    parser.add_argument("--namespace", required=True)
+    parser.add_argument(
+        "--name", required=True, help="Approved workload and service account name"
+    )
+    parser.add_argument(
+        "--image", required=True, help="Independently approved repository@sha256 digest"
+    )
+    args = parser.parse_args()
+    try:
+        review(sys.stdin.buffer.read(MAX_BYTES + 1), **vars(args))
+    except ValueError as exc:
+        parser.exit(1, f"Review failed: {exc}\n")
+    print(f"Local review passed for {args.kind} {args.namespace}/{args.name}")
+
+
+if __name__ == "__main__":
+    main()
