@@ -1,4 +1,10 @@
-{{- if and .Values.controllerRevision .Values.releases }}
+{{- $pilot := false }}
+{{- range .Values.releases }}
+  {{- if and (eq .domain "orders") (eq .name "hello-world") (eq (default "http" .profile) "http") }}
+    {{- $pilot = true }}
+  {{- end }}
+{{- end }}
+{{- if and (eq .Values.environment "development") .Values.controllerRevision $pilot }}
 {{- range $path := list "observability" "secrets" }}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -19,7 +25,7 @@ spec:
     helm:
       valuesObject:
         enabled: true
-        allowHelloWorld: false
+        allowHelloWorld: true
         export: {}
     {{- else }}
     directory:

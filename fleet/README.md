@@ -1,4 +1,4 @@
-# Development workload cluster
+# Workload cluster placement
 
 The management installer points the child Argo CD root at [fleet/dev](dev/) in this repository. The chart rejects a pinned release until management supplies the corresponding approved domain. With no domain and an empty release list it renders nothing. The existing `apps/` directory belongs to the earlier single-cluster build. Keep it off the child and management roots.
 
@@ -17,7 +17,17 @@ approvedDomains:
 
 Management supplies `ready` after verifying the domain project and cluster. Standard provisioning also checks the Shared VPC attachment and applicable grants. The [reservation option](https://github.com/platform-factory/platform-management#private-test-with-a-reserved-orders-project) permits only the data-free pilot while domain billing and attachment are deferred. Before reviewing a data request, check billing and the Shared VPC host in Google Cloud. The same `ready` value appears in both modes.
 
-Leave `releases` out of the installer. Local Argo CD reads that list from [values.yaml](dev/values.yaml) so a workload promotion is independent of management.
+Leave `releases` out of the installer. Local Argo CD reads the release list for its own environment. The chart path remains `fleet/dev` so the existing development root can keep its source. Each environment uses a separate cluster and controller.
+
+| Management environment | Additional Helm value file | Workload path | Platform project suffix |
+|---|---|---|---|
+| development | None, use [values.yaml](dev/values.yaml) | `k8s/dev` | `-dev-platform` |
+| staging | [values-staging.yaml](dev/values-staging.yaml) | `k8s/staging` | `-staging-platform` |
+| production | [values-production.yaml](dev/values-production.yaml) | `k8s/prod` | `-prod-platform` |
+
+The installer selects the matching file through `spec.source.helm.valueFiles` and supplies the three authoritative fields above in `valuesObject`. A domain project replaces the final `platform` suffix with its domain name. For example, `example-staging-platform` pairs with `example-staging-orders`. A mismatched environment, project, release file or individual release fails rendering. The nondevelopment files replace the development list and clear its controller pin. Empty release lists create only the approved namespace baselines.
+
+Production is a chart capability only. Management does not currently provision production. A production workload requires a separate owning-team approval and manual Argo CD sync. The chart checks declarations and cannot verify a reviewer’s identity.
 
 Each approved domain gets a namespace, restricted Pod Security, quotas, ingress and egress denial, and narrow DNS and GKE metadata egress. There is no ingress, public listener or database access by default. A domain without a release rejects Deployments and Services. Kubernetes 1.31 or later with [validating admission policies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) and enforced NetworkPolicy is required.
 
@@ -25,14 +35,16 @@ Adding a verified `groupEmail` on a domain binds only an observation role in tha
 
 ## Release one workload
 
-The first trial permits one HTTP workload, `platform-factory/hello-world` in `orders`. The [AppProject](dev/templates/releases.yaml) accepts only its repository, local namespace, Deployments and Services. The policy checks the workload identity, image digest, container count and private Service. The controller receives a pinned Git revision. The rendered workload needs a matching digest in its own `k8s/dev` overlay, with the replica count changed from zero to one.
+The development fixture is one HTTP workload, `platform-factory/hello-world` in `orders`. Its [AppProject](dev/templates/releases.yaml) accepts only its repository, local namespace, Deployments and Services. The policy checks the workload identity, image digest, container count and private Service. The controller receives a pinned Git revision. The rendered workload needs a matching digest in its own `k8s/dev` overlay, with the replica count changed from zero to one.
 
-In a release PR, edit only `releases` in [values.yaml](dev/values.yaml). Obtain the numeric GitHub ID from the verified registration binding and compare it with the current repository. Example values below are illustrative.
+In a release PR, edit only `releases` in the selected environment file. Obtain the numeric GitHub ID from the verified registration binding and compare it with the current repository. Example values below are illustrative.
 
 ```yaml
 releases:
-  - domain: orders
+  - environment: development
+    domain: orders
     name: hello-world
+    profile: http
     repositoryId: "12345"
     revision: "0123456789abcdef0123456789abcdef01234567"
     image: "us-central1-docker.pkg.dev/example-dev-platform/workloads/hello-world@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -55,10 +67,25 @@ python3 fleet/tests/check.py
 To evaluate the actual release before merging, use a trusted clean Hello World checkout at the approved commit. Save the installer inputs above, with the real targets, as `child.yaml` outside the checkout. Run the following with kubectl and the additional `cel-python` package. The scripts render locally and do not contact a cluster.
 
 ```sh
+python3 fleet/tests/admission.py
 python3 fleet/tests/release.py ../hello-world ../child.yaml --repository-id "$VERIFIED_REPOSITORY_ID"
 ```
 
-The release check compares revision, identity, manifest count, replica count, namespace, service selector and admission expressions. It also checks that mismatched identities, injected volumes, unexpected images and public Services fail. The Kubernetes API server makes the final admission decision. Check policy type warnings, exercise a denied request with server-side dry run and verify readiness before allowing traffic.
+The release check compares revision, identity, manifest count, replica count, namespace, service selector and admission expressions. It also checks that mismatched identities, injected volumes, Secret references, unexpected images and public Services fail. The Kubernetes API server makes the final admission decision. Check policy type warnings, exercise a denied request with server-side dry run and verify readiness before allowing traffic.
+
+### Promote the fixture to staging
+
+1. Save the reviewed development values outside the working tree as a record of the source digest. In the workload repository, update only the staging overlay to one replica and the same full image reference. Review and merge that change. The overlay commit can differ from the development commit.
+2. In [values-staging.yaml](dev/values-staging.yaml), keep `releaseEnvironment: staging` and `controllerRevision: ""`. Add the release with `environment: staging`, the same GitHub repository ID and digest, and the new full overlay commit SHA. Confirm staging node pull access independently. A development change never promotes an image to staging.
+3. Check the trusted checkout at that commit against the actual staging handoff. After the separate staging release merges, run the live check with the staging context.
+
+```sh
+python3 fleet/tests/release.py ../hello-world ../staging-child.yaml \
+  --repository-id "$VERIFIED_REPOSITORY_ID" --promoted-from ../approved-development.yaml
+bash fleet/tests/live.sh "$STAGING_CONTEXT" "$STAGING_PLATFORM_PROJECT" staging
+```
+
+Use `--promoted-from` to compare with the source snapshot at promotion time. Later development releases or rollbacks do not change the staging pin.
 
 With the intended development context selected explicitly, an operator can check the private application.
 
@@ -76,12 +103,23 @@ The [live check](tests/live.sh) also compares the approved revision, registry di
 
 The installer and child root must leave pruning disabled. A change removing a declaration retains old resources, including an earlier group binding. Revoke grants explicitly on removal and verify effective access. For a group transfer, change the subject in place. For rollback restore the previous approved release revision and digest together.
 
-This pilot targets one private HTTP app. It does not configure a public gateway, service mesh, managed database or custom telemetry backend. NetworkPolicy permits infrastructure access only. Expand it deliberately alongside those features. The admission rules specifically govern Deployments and Services. Keep unrelated workload kinds outside the tenant AppProject and avoid additional write grants in that namespace.
+This chart does not install a public gateway, service mesh, database or custom telemetry backend. The domain baseline permits only infrastructure egress. The separate development Collector adds a narrow OTLP exception. Keep additional write grants out of application namespaces.
 
 ## Optional controllers
 
-The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. After the private workload is healthy, local Argo CD installs both controllers. These are administrative changes. Review the entire pinned revision. The collector accepts no application traffic by default. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed. Use synthetic telemetry and disposable test values until a destination and recovery process are in place.
+The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. After Orders Hello World is healthy, local Argo CD installs both controllers. These are administrative changes. Review the entire pinned revision. Paired NetworkPolicies allow only Hello World pods in Orders to send metrics, logs and traces to the private Collector on TCP 4317 and 4318. The Collector reports diagnostic counts. It has no external exporter in this configuration. The workload still cannot mount Secrets or read them through environment references. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed.
 
 ## Container workloads
 
-The [offline workload review](containers/) checks HTTP services, workers, Jobs and CronJobs against a trusted namespace, service account and approved digest. Its small development defaults apply to this check. The live release chart remains limited to Hello World.
+Each approved domain can contain multiple independently pinned repositories. Use one unique workload name and numeric repository ID per release. The workload name also names its Kubernetes service account and image repository. The chart rejects conflicting Application names and reused repository IDs. Environment and profile default to `development` and `http` for the original fixture.
+
+| Profile | Allowed namespaced resources | Sync outside production |
+|---|---|---|
+| `http` | Deployment and matching private ClusterIP Service | Automatic after release approval |
+| `worker` | Deployment | Automatic after release approval |
+| `job` | Job | Manual to prevent accidental repeat execution |
+| `cronjob` | CronJob | Automatic after release approval |
+
+The [offline workload review](containers/) checks one rendered bundle against trusted registration inputs. Run it before approving a revision. The additional profiles have local tests only. Batch policies require the approved image, identity, single completion, a bounded deadline, no credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. Removing its release never deletes it automatically.
+
+AppProjects restrict source, destination and resource kinds. The admission policies scope identities to permitted objects in the domain. Workloads sharing a namespace still depend on trusted review of each pinned repository revision and the shared Argo CD controller. These checks do not establish hostile-tenant isolation.

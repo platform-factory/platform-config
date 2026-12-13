@@ -1,0 +1,4 @@
+# Production requires separate placement approval and a manual workload sync.
+releaseEnvironment: production
+controllerRevision: ""
+releases: []

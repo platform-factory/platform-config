@@ -15,7 +15,8 @@
     }
   },
   "properties": {
-    "environment": {"enum": ["development"]},
+    "environment": {"enum": ["development", "staging", "production"]},
+    "releaseEnvironment": {"enum": ["development", "staging", "production"]},
     "controllerRevision": {"type": "string", "pattern": "^([0-9a-f]{40})?$"},
     "platformProjectId": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/project"}]},
     "approvedDomains": {
@@ -34,19 +35,20 @@
     },
     "releases": {
       "type": "array",
-      "maxItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["domain", "name", "repositoryId", "revision", "image", "approved"],
         "properties": {
-          "domain": {"const": "orders"},
-          "name": {"const": "hello-world"},
+          "environment": {"enum": ["development", "staging", "production"]},
+          "domain": {"$ref": "#/definitions/name"},
+          "name": {"$ref": "#/definitions/name"},
+          "profile": {"enum": ["http", "worker", "job", "cronjob"]},
           "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
           "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
           "approved": {"const": true},
-          "image": {"type": "string", "pattern": "^(ghcr[.]io/platform-factory/hello-world|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+/hello-world)@sha256:[0-9a-f]{64}$"},
-          "serviceAccountEmail": {"type": "string", "pattern": "^hello-world@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"}
+          "image": {"type": "string", "pattern": "^(ghcr[.]io/platform-factory|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+)/[a-z0-9-]+@sha256:[0-9a-f]{64}$"},
+          "serviceAccountEmail": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"}
         }
       }
     }

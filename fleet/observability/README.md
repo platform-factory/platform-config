@@ -36,9 +36,9 @@ Look for one data point, one log record and one span. The string `pf.synthetic.r
 
 For ongoing GitOps management, use a separate trusted Argo CD Application targeting `fleet/observability` at the approved platform-config revision with destination namespace `observability`, namespace creation enabled and the same explicit values. Choose one owner for this installation.
 
-## Optional sender
+## Development sender
 
-After the Orders namespace and its baseline policies exist, set `allowHelloWorld: true` along with `enabled: true`. The chart grants OTLP ingress only from pods labeled `app.kubernetes.io/name: hello-world` in `orders` and adds the matching egress policy in `orders`. Installing this option requires permission to manage that policy. It leaves the application unchanged. The pilot uses cleartext in-cluster OTLP with label-based access and has no client authentication. Keep sensitive telemetry out of this path.
+The [development root](../dev/templates/controllers.yaml) sets `allowHelloWorld: true` and `enabled: true`. The chart grants OTLP ingress only from pods labeled `app.kubernetes.io/name: hello-world` in `orders` and adds the matching egress policy in `orders`. A standalone installation leaves the sender disabled by default. Enabling it requires permission to manage that policy. It leaves the application unchanged. The pilot uses cleartext in-cluster OTLP with label-based access and has no client authentication. Keep sensitive telemetry out of this path.
 
 A separately reviewed, instrumented Hello World release can use `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability.svc.cluster.local:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. OTLP/gRPC uses port 4317. Only explicitly emitted signals are collected. The health probe is excluded from the Service.
 

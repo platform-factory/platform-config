@@ -3,7 +3,6 @@
 import unittest
 
 import yaml
-
 from review import LABEL, MAX_BYTES, review
 
 NAME = "workload"
@@ -11,19 +10,19 @@ NAMESPACE = "orders"
 IMAGE = "us-central1-docker.pkg.dev/example/workloads/workload@sha256:" + "a" * 64
 
 
-def fixture(kind):
+def fixture(kind, name=NAME, namespace=NAMESPACE, image=IMAGE):
     # Return the nested pod as well, so the same negative cases exercise every controller.
     def document(api, resource, spec):
         return {
             "apiVersion": api,
             "kind": resource,
-            "metadata": {"name": NAME, "namespace": NAMESPACE},
+            "metadata": {"name": name, "namespace": namespace},
             "spec": spec,
         }
 
     c = {
         "name": "main",
-        "image": IMAGE,
+        "image": image,
         "securityContext": {
             "readOnlyRootFilesystem": True,
             "allowPrivilegeEscalation": False,
@@ -36,14 +35,14 @@ def fixture(kind):
     }
     pod = {
         "containers": [c],
-        "serviceAccountName": NAME,
+        "serviceAccountName": name,
         "automountServiceAccountToken": False,
         "securityContext": {
             "runAsNonRoot": True,
             "seccompProfile": {"type": "RuntimeDefault"},
         },
     }
-    template = {"metadata": {"labels": {LABEL: NAME}}, "spec": pod}
+    template = {"metadata": {"labels": {LABEL: name}}, "spec": pod}
     if kind in ("http", "worker"):
         docs = [
             document(
@@ -52,7 +51,7 @@ def fixture(kind):
                 {
                     "replicas": 1,
                     "template": template,
-                    "selector": {"matchLabels": {LABEL: NAME}},
+                    "selector": {"matchLabels": {LABEL: name}},
                 },
             )
         ]
@@ -65,7 +64,7 @@ def fixture(kind):
                     "Service",
                     {
                         "type": "ClusterIP",
-                        "selector": {LABEL: NAME},
+                        "selector": {LABEL: name},
                         "ports": [{"name": "http", "port": 80, "targetPort": "http"}],
                     },
                 )
@@ -95,6 +94,40 @@ def check(kind, docs, image=IMAGE):
 
 class ReviewTests(unittest.TestCase):
     kinds = ("http", "worker", "job", "cronjob")
+
+    def test_telemetry_switch_is_specific_to_the_orders_http_fixture(self):
+        switch = {"name": "PF_TELEMETRY", "value": "enabled"}
+        for kind, domain, name, env, allowed in (
+            ("http", "orders", "hello-world", [switch], True),
+            ("worker", "orders", "hello-world", [switch], False),
+            ("http", "payments", "hello-world", [switch], False),
+            ("http", "orders", "different", [switch], False),
+            ("http", "orders", "hello-world", [dict(switch, value="other")], False),
+            (
+                "http",
+                "orders",
+                "hello-world",
+                [switch, dict(switch, name="OTHER")],
+                False,
+            ),
+            ("http", "orders", "hello-world", [dict(switch, valueFrom={})], False),
+        ):
+            with self.subTest(kind=kind, domain=domain, name=name, env=env):
+                image = IMAGE.replace("/workload@", f"/{name}@")
+                documents, pod = fixture(kind, name, domain, image)
+                pod["containers"][0]["env"] = env
+                args = (
+                    yaml.safe_dump_all(documents).encode(),
+                    kind,
+                    domain,
+                    name,
+                    image,
+                )
+                if allowed:
+                    review(*args)
+                else:
+                    with self.assertRaises(ValueError):
+                        review(*args)
 
     def test_one_registered_workload(self):
         for kind in self.kinds:

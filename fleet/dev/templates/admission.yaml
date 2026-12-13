@@ -1,8 +1,21 @@
 {{- range .Values.approvedDomains }}
 {{- $domain := .name }}
 {{- $images := dict }}
+{{- $http := dict }}
+{{- $jobs := dict }}
+{{- $schedules := dict }}
 {{- range $.Values.releases }}
-  {{- if eq .domain $domain }}{{ $_ := set $images .name .image }}{{ end }}
+  {{- if eq .domain $domain }}
+    {{- $profile := default "http" .profile }}
+    {{- if eq $profile "cronjob" }}
+      {{- $_ := set $schedules .name .image }}
+    {{- else if eq $profile "job" }}
+      {{- $_ := set $jobs .name .image }}
+    {{- else }}
+      {{- $_ := set $images .name .image }}
+      {{- if eq $profile "http" }}{{ $_ := set $http .name .image }}{{ end }}
+    {{- end }}
+  {{- end }}
 {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -32,14 +45,12 @@ spec:
         variables.pod.containers.size() == 1 &&
         variables.pod.containers[0].image == variables.images[object.metadata.name]
       message: Request the registered workload identity and approved image digest.
+    {{- include "fleet.stateless" . | nindent 4 }}
+    {{- if gt (len $images) 1 }}
     - expression: >-
-        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
-        (!has(variables.pod.volumes) || variables.pod.volumes.size() == 0) &&
-        (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
-        variables.pod.containers.all(c,
-          (!has(c.envFrom) || c.envFrom.size() == 0) &&
-          (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
-      message: The stateless pilot does not mount credentials or load values from sibling resources.
+        object.spec.template.metadata.labels["app.kubernetes.io/name"] == object.metadata.name
+      message: The pod identity label must match its workload.
+    {{- end }}
   {{- else }}
   validations:
     - expression: "false"
@@ -61,9 +72,9 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["services"]
   validations:
-    {{- if $images }}
+    {{- if $http }}
     - expression: >-
-        object.metadata.name in {{ keys $images | sortAlpha | toJson }} &&
+        object.metadata.name in {{ keys $http | sortAlpha | toJson }} &&
         object.spec.type == "ClusterIP" &&
         (!has(object.spec.externalIPs) || object.spec.externalIPs.size() == 0) &&
         !has(object.spec.externalName) &&
@@ -74,7 +85,12 @@ spec:
     - expression: "false"
       message: This domain has no approved service.
     {{- end }}
-{{- range list "services" "deployments" }}
+{{- $resources := list "services" "deployments" }}
+{{- if or $jobs $schedules }}
+  {{- $resources = concat $resources (list "jobs" "cronjobs") }}
+  {{- include "fleet.batch" (dict "domain" $domain "jobs" $jobs "schedules" $schedules) | nindent 0 }}
+{{- end }}
+{{- range $resources }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

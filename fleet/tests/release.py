@@ -6,14 +6,13 @@ server-side admission test on the actual workload cluster.
 """
 
 import argparse
-from copy import deepcopy
 import json
-from pathlib import Path
 import subprocess
+from copy import deepcopy
+from pathlib import Path
 
-from celpy import Environment, celtypes, json_to_cel
 import yaml
-
+from celpy import Environment, celtypes, json_to_cel
 from check import CHART, render, select
 
 
@@ -22,16 +21,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def permitted(policy, obj):
+def permitted(policy, obj, username="reviewer"):
     env = Environment()
-    scope = {"object": json_to_cel(obj)}
+    scope = {
+        "object": json_to_cel(obj),
+        "variables": celtypes.MapType({}),
+        "request": json_to_cel({"userInfo": {"username": username}}),
+    }
 
     def evaluate(expression):
         return env.program(env.compile(expression)).evaluate(scope)
 
-    scope["variables"] = celtypes.MapType(
-        {v["name"]: evaluate(v["expression"]) for v in policy.get("variables", [])}
-    )
+    for variable in policy.get("variables", []):
+        scope["variables"][variable["name"]] = evaluate(variable["expression"])
     return all(evaluate(v["expression"]) for v in policy["validations"])
 
 
@@ -39,8 +41,11 @@ def check_resources(rendered, workload):
     require(len(workload) == 2, "Expect exactly one Deployment and one Service")
     (deployment,) = select(workload, "Deployment")
     (service,) = select(workload, "Service")
-    (app,) = [app for app in select(rendered, "Application")
-              if app["metadata"]["name"] == "orders-hello-world"]
+    (app,) = [
+        app
+        for app in select(rendered, "Application")
+        if app["metadata"]["name"] == "orders-hello-world"
+    ]
     domain = app["spec"]["destination"]["namespace"]
     for resource in workload:
         name = resource["metadata"]["name"]
@@ -49,7 +54,7 @@ def check_resources(rendered, workload):
             "Unapproved workload target",
         )
     require(
-        deployment["spec"]["replicas"] == 1, "Use one replica for the development trial"
+        deployment["spec"]["replicas"] == 1, "Use one replica for the private trial"
     )
     require(
         service["spec"]["selector"].items()
@@ -63,10 +68,27 @@ def check_resources(rendered, workload):
     }
     for kind, obj in (("deployments", deployment), ("services", service)):
         require(permitted(policies[kind], obj), f"Admission check rejected {kind}")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
     pod_changes = (
         {"serviceAccountName": "other"},
         {"volumes": [{"name": "data", "secret": {"secretName": "other"}}]},
         {"automountServiceAccountToken": True},
+        {"containers": [dict(container, envFrom=[{"secretRef": {"name": "other"}}])]},
+        {
+            "containers": [
+                dict(
+                    container,
+                    env=[
+                        {
+                            "name": "TOKEN",
+                            "valueFrom": {
+                                "secretKeyRef": {"name": "other", "key": "token"}
+                            },
+                        }
+                    ],
+                )
+            ]
+        },
         {"containers": [{"name": "api", "image": "example.invalid/mutable:latest"}]},
     )
     for change in pod_changes:
@@ -105,18 +127,53 @@ def main():
     parser.add_argument(
         "--release",
         type=Path,
-        default=CHART / "values.yaml",
         help="file containing the proposed releases list",
+    )
+    parser.add_argument(
+        "--promoted-from",
+        type=Path,
+        help="frozen source release file for the same artifact",
     )
     args = parser.parse_args()
     child = yaml.safe_load(args.child.read_text())
     require(
-        "releases" not in child, "Management must leave release selection to the child"
+        set(child) == {"platformProjectId", "environment", "approvedDomains"},
+        "Supply only the three management handoff fields",
     )
-    releases = yaml.safe_load(args.release.read_text())["releases"]
-    require(len(releases) == 1, "Expect one approved release")
-    rendered = render(dict(child, releases=releases))
-    release = releases[0]
+    environment = child["environment"]
+    require(
+        environment in ("development", "staging", "production"), "Unknown environment"
+    )
+    default_file = (
+        "values.yaml" if environment == "development" else f"values-{environment}.yaml"
+    )
+    candidate = args.release or CHART / default_file
+    rendered = render(child, value_file=candidate)
+
+    def fixture(path):
+        entries = yaml.safe_load(path.read_text())["releases"]
+        matched = [
+            r for r in entries if r["name"] == "hello-world" and r["domain"] == "orders"
+        ]
+        require(
+            len(matched) == 1 and matched[0]["approved"] is True,
+            "Expected approved Hello World",
+        )
+        return matched[0]
+
+    release = fixture(candidate)
+    if args.promoted_from:
+        source = fixture(args.promoted_from)
+        require(
+            source.get("environment", "development")
+            == {"staging": "development", "production": "staging"}.get(environment),
+            "Unexpected promotion source environment",
+        )
+        require(
+            source["image"] == release["image"]
+            and source["repositoryId"] == release["repositoryId"],
+            "Promotion must reuse the verified repository and full image digest",
+        )
     require(
         release["repositoryId"] == args.repository_id, "Repository identity mismatch"
     )
@@ -129,13 +186,17 @@ def main():
         ),
         "Unexpected files under k8s",
     )
+    overlay = {"development": "dev", "staging": "staging", "production": "prod"}[
+        environment
+    ]
     manifests = subprocess.check_output(
-        ["kubectl", "kustomize", str(args.checkout / "k8s/dev")]
+        ["kubectl", "kustomize", str(args.checkout / "k8s" / overlay)]
     )
     check_resources(rendered, list(yaml.safe_load_all(manifests)))
     print(
         json.dumps(
             {
+                "environment": environment,
                 "revision": revision,
                 "image": release["image"],
                 "status": "offline checks passed",
