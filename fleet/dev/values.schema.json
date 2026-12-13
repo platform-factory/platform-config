@@ -16,6 +16,7 @@
   },
   "properties": {
     "environment": {"enum": ["development"]},
+    "controllerRevision": {"type": "string", "pattern": "^([0-9a-f]{40})?$"},
     "platformProjectId": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/project"}]},
     "approvedDomains": {
       "type": "array",

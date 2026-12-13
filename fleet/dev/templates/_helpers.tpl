@@ -6,7 +6,7 @@
     {{- if empty $.Values.platformProjectId }}{{ fail "a provisioned domain requires platformProjectId" }}{{ end -}}
     {{- if or (hasPrefix "kube-" .name) (hasPrefix "gke-" .name) (hasPrefix "cnrm-" .name)
               (hasPrefix "istio-" .name) (hasPrefix "platform-" .name)
-              (has .name (list "argocd" "default" "environments" "kyverno" "gateways" "edge" "monitoring" "configconnector-operator-system" "cert-manager")) -}}
+              (has .name (list "argocd" "default" "environments" "kyverno" "gateways" "edge" "monitoring" "observability" "configconnector-operator-system" "cert-manager")) -}}
       {{- fail (printf "reserved namespace %s" .name) -}}
     {{- end -}}
     {{- if hasKey $domains .name }}{{ fail "duplicate domain" }}{{ end -}}
