@@ -1,0 +1,65 @@
+# Development OpenTelemetry gateway
+
+This chart runs a single [OpenTelemetry Collector Core 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/blob/v0.167.0/distributions/otelcol/manifest.yaml) in the workload cluster. It receives pushed OTLP metrics, logs and traces. It starts disabled and is independent of the development root. Installing the chart without overrides creates no Kubernetes objects.
+
+Enabling the chart creates a dedicated service account with no token mount, a ConfigMap, one small Deployment, a ClusterIP Service and a NetworkPolicy. The Collector requests 50m CPU and 96 MiB of memory and is limited to 250m and 192 MiB. There is no ingress route, node agent, application instrumentation, long-term storage or dashboard. The [basic debug exporter](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/exporter/debugexporter/README.md#basic-verbosity) reports counts and Collector metadata in its logs. Use synthetic data for the trial.
+
+## Local checks
+
+From the repository root, use Helm 3, Python 3.10+ and PyYAML. Set `HELM` to the binary path for the Python tests if needed. The Docker check also validates both [Collector configurations](https://opentelemetry.io/docs/collector/configuration/) using the pinned multi-architecture image. It sends a synthetic point, log and span to loopback and checks the counts and absence of the payload marker. The export configuration is validated offline with a synthetic header.
+
+```sh
+helm lint fleet/observability
+python3 fleet/observability/tests/check.py
+COLLECTOR_DOCKER=1 python3 fleet/observability/tests/check.py
+```
+
+## Private smoke test
+
+Select the development workload cluster explicitly in `DEV_CONTEXT`. Use a dedicated `observability` namespace with NetworkPolicy enforcement and no other policies allowing traffic to this collector. By default the policy denies all pod ingress and egress. Platform operators can still use Kubernetes port forwarding.
+
+```sh
+helm upgrade --install otel fleet/observability --kube-context "$DEV_CONTEXT" \
+  --namespace observability --create-namespace --set enabled=true --wait --timeout 5m
+kubectl --context "$DEV_CONTEXT" -n observability port-forward \
+  --address 127.0.0.1 service/otel-collector 14318:4318
+```
+
+In another terminal with the same `DEV_CONTEXT`, send three requests and examine the Collector summaries.
+
+```sh
+python3 fleet/observability/tests/smoke.py
+kubectl --context "$DEV_CONTEXT" -n observability logs deployment/otel-collector --since=2m
+```
+
+Look for one data point, one log record and one span. The string `pf.synthetic.record` should be absent from the logs. This checks OTLP/HTTP receipt and processing. It does not exercise pod-to-pod policies, gRPC or backend delivery. Stop the port-forward with Ctrl+C.
+
+For ongoing GitOps management, use a separate trusted Argo CD Application targeting `fleet/observability` at the approved platform-config revision with destination namespace `observability`, namespace creation enabled and the same explicit values. Choose one owner for this installation.
+
+## Optional sender
+
+After the Orders namespace and its baseline policies exist, set `allowHelloWorld: true` along with `enabled: true`. The chart grants OTLP ingress only from pods labeled `app.kubernetes.io/name: hello-world` in `orders` and adds the matching egress policy in `orders`. Installing this option requires permission to manage that policy. It leaves the application unchanged. The pilot uses cleartext in-cluster OTLP with label-based access and has no client authentication. Keep sensitive telemetry out of this path.
+
+A separately reviewed, instrumented Hello World release can use `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability.svc.cluster.local:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. OTLP/gRPC uses port 4317. Only explicitly emitted signals are collected. The health probe is excluded from the Service.
+
+## Optional backend
+
+Configure only an approved HTTPS OTLP/HTTP host that accepts all three standard signal paths at its root on port 443. Use an existing Secret in `observability` whose referenced key contains the complete Authorization header value. Manage it separately through the platform secret workflow. Keep credential values out of Helm flags, files and Git.
+
+```yaml
+enabled: true
+export:
+  host: ingest.example.net
+  addresses: ["192.0.2.23"]
+  authorizationSecret:
+    name: collector-auth
+    key: authorization
+```
+
+Replace the example host and IP with the approved hostname and its current static IPv4 destinations. The exporter verifies TLS with system roots. The policy permits kube-dns lookups and TCP 443 only to those individual addresses. Check the DNS policy before use with NodeLocal DNSCache. An address change requires updating the list. Backend mode replaces diagnostic output. The [exporter batches in memory](https://opentelemetry.io/blog/2026/collector-batching-migration/) with a 4 MiB queue per signal and limited retries. Outages, restarts or overload can lose data. Verify arrival at the backend independently.
+
+A configuration change rolls the Deployment. After rotating a Secret in place, restart the Collector to refresh its environment variable.
+
+## Removal
+
+For a Helm-managed trial, stop any senders, then run `helm uninstall otel --namespace observability --kube-context "$DEV_CONTEXT"`. The namespace and externally managed Secret remain. Remove any optional sender settings in the workload release separately.
