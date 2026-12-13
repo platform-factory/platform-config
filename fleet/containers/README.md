@@ -15,6 +15,35 @@ kubectl kustomize ../hello-world/k8s/dev |
 
 For an already rendered manifest, redirect `< rendered.yaml` into the same Python command. A check failure returns a nonzero exit code. The tool never runs workload code or Kustomize plugins.
 
+## Prepare a candidate from an existing image
+
+Use the type in the [reviewed registration](https://github.com/platform-factory/platform-domains) as the profile. For example, an HTTP service written in Python or Go uses `type: http` in the registration, `--kind http` here and `profile: http` in the fleet release. Check that all three agree.
+
+The following offline example uses a synthetic digest. From the platform-config repository root, run these commands in a shell with Python 3.10+ and PyYAML.
+
+```sh
+set -eu
+image="ghcr.io/platform-factory/status-api@sha256:$(printf '%064d' 0)"
+out=$(mktemp)
+python3 fleet/containers/prepare.py --kind http --namespace orders \
+  --name status-api --image "$image" > "$out"
+cat "$out"
+```
+
+[prepare.py](prepare.py) emits Kubernetes YAML on standard output after checking the profile. Supply a five-field schedule with `--schedule '0 2 * * *'` only for `cronjob`. The command has no cluster, registry or Git access. It cannot tell whether an image exists, passed a scan or has approval.
+
+For a real release use a digest from the reviewed build, check the output and copy it into the intended overlay’s `workload.yaml` in the **workload repository**. Keep the top-level `workload.yaml` as the identity record. For example, given a sibling checkout named `status-api`, check its final manifests against independently verified inputs.
+
+```sh
+set -eu
+rendered=$(mktemp)
+kubectl kustomize ../status-api/k8s/dev > "$rendered"
+python3 fleet/containers/review.py --kind http --namespace orders \
+  --name status-api --image "$APPROVED_IMAGE" < "$rendered"
+```
+
+Before changing [the release list](../README.md#release-one-workload), confirm the repository binding and commit, permission to run in that environment, scan results and registry access. A matching path and digest alone cannot establish trust.
+
 ## Supported development profiles
 
 | `--kind` | Required objects | Additional checks |
