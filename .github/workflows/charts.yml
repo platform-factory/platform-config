@@ -56,3 +56,10 @@ jobs:
 
       - name: Verify downstream workload isolation and placement
         run: HELM=helm python3 fleet/tests/check.py
+
+      - name: Check the opt-in private development controllers
+        run: |
+          helm lint fleet/observability
+          HELM=helm python3 fleet/observability/tests/check.py
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sealed-secrets.tgz" https://github.com/bitnami/sealed-secrets/releases/download/helm-v2.22.0/sealed-secrets-2.22.0.tgz
+          HELM=helm python3 fleet/secrets/check.py "$RUNNER_TEMP/sealed-secrets.tgz"

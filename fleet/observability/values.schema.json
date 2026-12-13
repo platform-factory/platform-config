@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["enabled", "allowHelloWorld", "export"],
+  "properties": {
+    "enabled": {"type": "boolean"},
+    "allowHelloWorld": {"type": "boolean"},
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"maxProperties": 0},
+        {"required": ["host", "addresses", "authorizationSecret"]}
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$"
+        },
+        "addresses": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {"type": "string", "format": "ipv4"}
+        },
+        "authorizationSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "key"],
+          "properties": {
+            "name": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+            "key": {"type": "string", "maxLength": 253, "pattern": "^[a-zA-Z0-9][-._a-zA-Z0-9]*$"}
+          }
+        }
+      }
+    }
+  }
+}

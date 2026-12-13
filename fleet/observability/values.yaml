@@ -1,0 +1,8 @@
+# Install independently in the observability namespace.
+enabled: false
+
+# Only after Orders is provisioned. Installs both sides of the network policy.
+allowHelloWorld: false
+
+# Empty selects local diagnostic counts. See README for the HTTPS exporter.
+export: {}

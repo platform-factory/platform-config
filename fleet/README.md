@@ -73,3 +73,7 @@ From another terminal, verify `curl -fsS http://127.0.0.1:8080/` returns `Hello,
 The installer and child root must leave pruning disabled. A change removing a declaration retains old resources, including an earlier group binding. Revoke grants explicitly on removal and verify effective access. For a group transfer, change the subject in place. For rollback restore the previous approved release revision and digest together.
 
 This pilot targets one private HTTP app. It does not configure a public gateway, service mesh, managed database or custom telemetry backend. NetworkPolicy permits infrastructure access only. Expand it deliberately alongside those features. The admission rules specifically govern Deployments and Services. Keep unrelated workload kinds outside the tenant AppProject and avoid additional write grants in that namespace.
+
+## Optional controllers
+
+The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The workload root leaves both disabled. Use synthetic telemetry and disposable test values until a destination and recovery process are in place.
