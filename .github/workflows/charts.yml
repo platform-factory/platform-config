@@ -63,3 +63,6 @@ jobs:
           HELM=helm python3 fleet/observability/tests/check.py
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/sealed-secrets.tgz" https://github.com/bitnami/sealed-secrets/releases/download/helm-v2.22.0/sealed-secrets-2.22.0.tgz
           HELM=helm python3 fleet/secrets/check.py "$RUNNER_TEMP/sealed-secrets.tgz"
+
+      - name: Verify the offline container review profiles
+        run: python3 -B -m unittest discover -s fleet/containers
