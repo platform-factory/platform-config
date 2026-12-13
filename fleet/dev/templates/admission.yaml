@@ -1,0 +1,93 @@
+{{- range .Values.approvedDomains }}
+{{- $domain := .name }}
+{{- $images := dict }}
+{{- range $.Values.releases }}
+  {{- if eq .domain $domain }}{{ $_ := set $images .name .image }}{{ end }}
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ printf "deployments.%s.platform.thecloudgeek.io" $domain }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  {{- if $images }}
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: images
+      expression: {{ $images | toJson | quote }}
+  validations:
+    - expression: >-
+        object.metadata.name in variables.images &&
+        variables.pod.serviceAccountName == object.metadata.name &&
+        variables.pod.containers.size() == 1 &&
+        variables.pod.containers[0].image == variables.images[object.metadata.name]
+      message: Request the registered workload identity and approved image digest.
+    - expression: >-
+        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+        (!has(variables.pod.volumes) || variables.pod.volumes.size() == 0) &&
+        (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+        variables.pod.containers.all(c,
+          (!has(c.envFrom) || c.envFrom.size() == 0) &&
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
+      message: The stateless pilot does not mount credentials or load values from sibling resources.
+  {{- else }}
+  validations:
+    - expression: "false"
+      message: This domain has no approved release.
+  {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ printf "services.%s.platform.thecloudgeek.io" $domain }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  validations:
+    {{- if $images }}
+    - expression: >-
+        object.metadata.name in {{ keys $images | sortAlpha | toJson }} &&
+        object.spec.type == "ClusterIP" &&
+        (!has(object.spec.externalIPs) || object.spec.externalIPs.size() == 0) &&
+        !has(object.spec.externalName) &&
+        has(object.spec.selector) &&
+        object.spec.selector["app.kubernetes.io/name"] == object.metadata.name
+      message: Only the approved workload's internal ClusterIP service is allowed.
+    {{- else }}
+    - expression: "false"
+      message: This domain has no approved service.
+    {{- end }}
+{{- range list "services" "deployments" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ printf "%s.%s.platform.thecloudgeek.io" . $domain }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: {{ printf "%s.%s.platform.thecloudgeek.io" . $domain }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $domain | quote }}
+{{- end }}
+{{- end }}

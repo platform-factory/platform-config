@@ -1,0 +1,80 @@
+{{- range .Values.releases }}
+{{- $release := . }}
+{{- $app := printf "%s-%s" .domain .name }}
+{{- $repo := printf "https://github.com/platform-factory/%s" .name }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ .domain | quote }}
+  labels:
+    {{- include "development.labels" .domain | nindent 4 }}
+    app.kubernetes.io/name: {{ .name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    platform.thecloudgeek.io/workload-pool: {{ printf "%s.svc.id.goog" $.Values.platformProjectId | quote }}
+    platform.thecloudgeek.io/repository-id: {{ .repositoryId | quote }}
+    {{- range $.Values.approvedDomains }}
+    {{- if eq .name $release.domain }}
+    platform.thecloudgeek.io/domain-project: {{ .projectId | quote }}
+    {{- end }}
+    {{- end }}
+    {{- if .serviceAccountEmail }}
+    iam.gke.io/gcp-service-account: {{ .serviceAccountEmail | quote }}
+    {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - {{ $repo | quote }}
+  destinations:
+    - namespace: {{ .domain | quote }}
+      server: https://kubernetes.default.svc
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: apps, kind: Deployment}
+    - {group: "", kind: Service}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  labels:
+    {{- include "development.labels" .domain | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+    platform.thecloudgeek.io/repository-id: {{ .repositoryId | quote }}
+    platform.thecloudgeek.io/image: {{ .image | quote }}
+spec:
+  project: {{ $app }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .domain | quote }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: {{ .revision | quote }}
+    path: k8s/dev
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - FailOnSharedResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 2m
+{{- end }}
