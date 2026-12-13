@@ -1,12 +1,10 @@
-# platform-config
+# Platform Factory workload configuration
 
-The Argo CD root of the Platform Factory reference build on GKE. One root
-Application syncs `apps/`, and each file there installs one part of the
-shared platform: Config Connector (the engine that turns Kubernetes objects
-into Google Cloud resources), Kyverno and its policies, the edge Gateways, and
-the ApplicationSets that turn each tenant file and each route file into
-objects. The platform's own Helm charts live here too; a team supplies a
-values file, and only the platform renders the charts with it.
+The [development cluster](fleet/) runs its own Argo CD. Management supplies the approved domains and their project IDs. A change to [release selection](fleet/dev/values.yaml) pins a workload repository revision and a scanned image digest. A developer can test the chart locally before opening a pull request.
+
+## Earlier single-cluster build
+
+The apps, charts and ApplicationSets below belong to the original reference installation. Keep them separate from the development cluster root.
 
 **State, 2026-11-29.** Built through milestone M3; the
 [glossary](https://github.com/platform-factory/platform-factory-concept/blob/main/docs/GLOSSARY.md)

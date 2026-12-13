@@ -5,4 +5,11 @@ platformProjectId: ""
 approvedDomains: []
 
 # Keep release selection in Git. The installer must leave this field unset.
-releases: []
+# Platform-owned smoke fixture. Carries no domain data grants.
+releases:
+  - domain: orders
+    name: hello-world
+    repositoryId: "1495124721"
+    revision: "62e19eb1870f539a6b75b7f195ef7d6c6dbfde80"
+    image: "us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads/hello-world@sha256:d3f647dfe5e827462b405423d36cefa7b7f14a55e6e680f8830d30b9c36095ac"
+    approved: true
