@@ -53,3 +53,6 @@ jobs:
           # A pull request's base branch, or the branch pushed to.
           BRANCH: ${{ github.base_ref || github.ref_name }}
         run: python3 scripts/check_charts.py --systems systems-repo --branch "$BRANCH"
+
+      - name: Verify downstream workload isolation and placement
+        run: HELM=helm python3 fleet/tests/check.py

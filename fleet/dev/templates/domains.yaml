@@ -1,0 +1,114 @@
+{{- include "development.validate" . }}
+{{- range .Values.approvedDomains }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .name | quote }}
+  labels:
+    {{- include "development.labels" .name | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    platform.thecloudgeek.io/platform-project: {{ $.Values.platformProjectId | quote }}
+    platform.thecloudgeek.io/domain-project: {{ .projectId | quote }}
+    {{- if .groupEmail }}
+    platform.thecloudgeek.io/owner-group: {{ .groupEmail | quote }}
+    {{- end }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: domain-budget
+  namespace: {{ .name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  hard:
+    pods: "12"
+    requests.cpu: "1"
+    requests.memory: 2Gi
+    limits.cpu: "2"
+    limits.memory: 4Gi
+    services.nodeports: "0"
+    services.loadbalancers: "0"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-by-default
+  namespace: {{ .name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workload-infrastructure
+  namespace: {{ .name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchExpressions:
+              - key: k8s-app
+                operator: In
+                values: [kube-dns, node-local-dns]
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8080}
+{{- if .groupEmail }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workload-observer
+  namespace: {{ .name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, services, resourcequotas]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workload-observer
+  namespace: {{ .name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workload-observer
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ .groupEmail | quote }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["environment", "platformProjectId", "approvedDomains", "releases"],
+  "additionalProperties": false,
+  "definitions": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9]*(-[a-z0-9]+)*)?$",
+      "maxLength": 40
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+    }
+  },
+  "properties": {
+    "environment": {"enum": ["development"]},
+    "platformProjectId": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/project"}]},
+    "approvedDomains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "projectId", "ready"],
+        "properties": {
+          "name": {"$ref": "#/definitions/name"},
+          "projectId": {"$ref": "#/definitions/project"},
+          "groupEmail": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+@[a-z0-9.-]+[.][a-z]{2,}$"},
+          "ready": {"const": true}
+        }
+      }
+    },
+    "releases": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["domain", "name", "repositoryId", "revision", "image", "approved"],
+        "properties": {
+          "domain": {"const": "orders"},
+          "name": {"const": "hello-world"},
+          "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+          "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "approved": {"const": true},
+          "image": {"type": "string", "pattern": "^(ghcr[.]io/platform-factory/hello-world|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+/hello-world)@sha256:[0-9a-f]{64}$"},
+          "serviceAccountEmail": {"type": "string", "pattern": "^hello-world@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"}
+        }
+      }
+    }
+  }
+}

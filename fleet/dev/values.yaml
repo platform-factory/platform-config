@@ -1,0 +1,8 @@
+# The management installer supplies an explicit platform project and the
+# domains it has finished provisioning. An unconfigured root deploys nothing.
+environment: development
+platformProjectId: ""
+approvedDomains: []
+
+# Keep release selection in Git. The installer must leave this field unset.
+releases: []
