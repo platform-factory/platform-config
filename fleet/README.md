@@ -35,6 +35,8 @@ Adding a verified `groupEmail` on a domain binds only an observation role in tha
 
 ## Release one workload
 
+For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. Match the registered type to the fleet `profile` explicitly. The release chart defaults to HTTP for backwards compatibility. Verify the image against the team’s build and scan evidence. The dedicated Hello World release checker has fixture-specific assertions.
+
 The development fixture is one HTTP workload, `platform-factory/hello-world` in `orders`. Its [AppProject](dev/templates/releases.yaml) accepts only its repository, local namespace, Deployments and Services. The policy checks the workload identity, image digest, container count and private Service. The controller receives a pinned Git revision. The rendered workload needs a matching digest in its own `k8s/dev` overlay, with the replica count changed from zero to one.
 
 In a release PR, edit only `releases` in the selected environment file. Obtain the numeric GitHub ID from the verified registration binding and compare it with the current repository. Example values below are illustrative.

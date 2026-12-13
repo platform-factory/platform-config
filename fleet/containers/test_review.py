@@ -3,6 +3,7 @@
 import unittest
 
 import yaml
+from prepare import resources
 from review import LABEL, MAX_BYTES, review
 
 NAME = "workload"
@@ -11,80 +12,12 @@ IMAGE = "us-central1-docker.pkg.dev/example/workloads/workload@sha256:" + "a" * 
 
 
 def fixture(kind, name=NAME, namespace=NAMESPACE, image=IMAGE):
-    # Return the nested pod as well, so the same negative cases exercise every controller.
-    def document(api, resource, spec):
-        return {
-            "apiVersion": api,
-            "kind": resource,
-            "metadata": {"name": name, "namespace": namespace},
-            "spec": spec,
-        }
-
-    c = {
-        "name": "main",
-        "image": image,
-        "securityContext": {
-            "readOnlyRootFilesystem": True,
-            "allowPrivilegeEscalation": False,
-            "capabilities": {"drop": ["ALL"]},
-        },
-        "resources": {
-            "requests": {"cpu": "50m", "memory": "96Mi"},
-            "limits": {"cpu": "250m", "memory": "256Mi"},
-        },
-    }
-    pod = {
-        "containers": [c],
-        "serviceAccountName": name,
-        "automountServiceAccountToken": False,
-        "securityContext": {
-            "runAsNonRoot": True,
-            "seccompProfile": {"type": "RuntimeDefault"},
-        },
-    }
-    template = {"metadata": {"labels": {LABEL: name}}, "spec": pod}
-    if kind in ("http", "worker"):
-        docs = [
-            document(
-                "apps/v1",
-                "Deployment",
-                {
-                    "replicas": 1,
-                    "template": template,
-                    "selector": {"matchLabels": {LABEL: name}},
-                },
-            )
-        ]
-        if kind == "http":
-            c["ports"] = [{"name": "http", "containerPort": 8080}]
-            c["readinessProbe"] = {"httpGet": {"path": "/healthz", "port": "http"}}
-            docs.append(
-                document(
-                    "v1",
-                    "Service",
-                    {
-                        "type": "ClusterIP",
-                        "selector": {LABEL: name},
-                        "ports": [{"name": "http", "port": 80, "targetPort": "http"}],
-                    },
-                )
-            )
-    else:
-        pod["restartPolicy"] = "Never"
-        job = {"template": template, "backoffLimit": 1, "activeDeadlineSeconds": 300}
-        docs = [document("batch/v1", "Job", job)]
-        if kind == "cronjob":
-            docs = [
-                document(
-                    "batch/v1",
-                    "CronJob",
-                    {
-                        "schedule": "0 2 * * *",
-                        "concurrencyPolicy": "Forbid",
-                        "jobTemplate": {"spec": job},
-                    },
-                )
-            ]
+    schedule = "0 2 * * *" if kind == "cronjob" else None
+    docs = resources(kind, name, namespace, image, schedule)
+    spec = docs[0]["spec"]
+    if kind == "cronjob":
+        spec = spec["jobTemplate"]["spec"]
+    pod = spec["template"]["spec"]
     return docs, pod
 
 
