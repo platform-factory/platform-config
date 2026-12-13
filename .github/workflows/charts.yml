@@ -55,7 +55,9 @@ jobs:
         run: python3 scripts/check_charts.py --systems systems-repo --branch "$BRANCH"
 
       - name: Verify downstream workload isolation and placement
-        run: HELM=helm python3 fleet/tests/check.py
+        run: |
+          HELM=helm python3 fleet/tests/check.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p 'test_*access.py'
 
       - name: Check the opt-in private development controllers
         run: |
