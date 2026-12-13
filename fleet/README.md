@@ -1,6 +1,6 @@
 # Workload cluster placement
 
-The management installer points the child Argo CD root at [fleet/dev](dev/) in this repository. The chart rejects a pinned release until management supplies the corresponding approved domain. With no domain and an empty release list it renders nothing. The existing `apps/` directory belongs to the earlier single-cluster build. Keep it off the child and management roots.
+The management installer points the child Argo CD root at [fleet/dev](dev/) in this repository. The chart rejects a pinned release until management supplies the corresponding approved domain. Supply an empty release list explicitly to render a root with no domains. The chart defaults include the development example. The existing `apps/` directory belongs to the earlier single-cluster build. Keep it off the child and management roots.
 
 ## Handoff
 
@@ -17,7 +17,7 @@ approvedDomains:
 
 Management supplies `ready` after verifying the domain project and cluster. Standard provisioning also checks the Shared VPC attachment and applicable grants. The [reservation option](https://github.com/platform-factory/platform-management#private-test-with-a-reserved-orders-project) permits only the data-free pilot while domain billing and attachment are deferred. Before reviewing a data request, check billing and the Shared VPC host in Google Cloud. The same `ready` value appears in both modes.
 
-Leave `releases` out of the installer. Local Argo CD reads the release list for its own environment. The chart path remains `fleet/dev` so the existing development root can keep its source. Each environment uses a separate cluster and controller.
+Leave `releases` out of the installer. Local Argo CD reads the release list for its own environment. The [installer](https://github.com/platform-factory/platform-management/blob/main/apps/files/child.py) points both environments to the shared `fleet/dev` path on main. Review changes to that chart against both environments. Each environment uses a separate cluster and controller.
 
 | Management environment | Additional Helm value file | Workload path | Platform project suffix |
 |---|---|---|---|
@@ -25,13 +25,13 @@ Leave `releases` out of the installer. Local Argo CD reads the release list for 
 | staging | [values-staging.yaml](dev/values-staging.yaml) | `k8s/staging` | `-staging-platform` |
 | production | [values-production.yaml](dev/values-production.yaml) | `k8s/prod` | `-prod-platform` |
 
-The installer selects the matching file through `spec.source.helm.valueFiles` and supplies the three authoritative fields above in `valuesObject`. A domain project replaces the final `platform` suffix with its domain name. For example, `example-staging-platform` pairs with `example-staging-orders`. A mismatched environment, project, release file or individual release fails rendering. The nondevelopment files replace the development list and clear its controller pin. Empty release lists create only the approved namespace baselines.
+The installer uses the defaults for development and selects the staging file through `spec.source.helm.valueFiles`. It supplies the three authoritative fields above in `valuesObject`. A domain project replaces the final `platform` suffix with its domain name. For example, `example-staging-platform` pairs with `example-staging-orders`. A mismatched environment, project, release file or individual release fails rendering. The staging file replaces the development list and clears its controller pin. The production example starts with both an empty list and an empty pin. Empty release lists create only the approved namespace baselines.
 
 Production is a chart capability only. Management does not currently provision production. A production workload requires a separate owning-team approval and manual Argo CD sync. The chart checks declarations and cannot verify a reviewer’s identity.
 
 Each approved domain gets a namespace, restricted Pod Security, quotas, ingress and egress denial, and narrow DNS and GKE metadata egress. There is no ingress, public listener or database access by default. A domain without a release rejects Deployments and Services. Kubernetes 1.31 or later with [validating admission policies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) and enforced NetworkPolicy is required.
 
-Adding a verified `groupEmail` on a domain binds only an observation role in that namespace. Omitting it creates no human role or binding on an empty cluster. Management must configure group discovery and independent domain-project permissions. The Role grants no writes, Secret reads, exec or port forwarding. The platform operator performs the private smoke check.
+Adding a verified `groupEmail` on a domain binds only an observation role in that namespace. Omitting it creates no human role or binding on an empty cluster. Management must configure group discovery and independent domain-project permissions. The Role grants no writes, Secret reads, exec or port forwarding. The platform operator performs the private smoke check. The [observer trial](https://github.com/platform-factory/platform-config/pull/63) verified the role with synthetic group membership in a temporary namespace. It did not verify real Google group membership.
 
 ## Release one workload
 
@@ -105,6 +105,10 @@ The installer and child root must leave pruning disabled. A change removing a de
 
 This chart does not install a public gateway, service mesh, database or custom telemetry backend. The domain baseline permits only infrastructure egress. The separate development Collector adds a narrow OTLP exception. Keep additional write grants out of application namespaces.
 
+## Private traffic tests
+
+The [standalone Envoy test](https://github.com/platform-factory/edge-config/tree/main/fleet/private) forwarded authenticated requests to the private Orders service. The [Istio test](mesh/) used a separate namespace and a copy of the Hello World image to check service identity and strict mutual TLS. Neither test enables a public endpoint or adds a mesh to the domain baseline.
+
 ## Optional controllers
 
 The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. After Orders Hello World is healthy, local Argo CD installs both controllers. These are administrative changes. Review the entire pinned revision. Paired NetworkPolicies allow only Hello World pods in Orders to send metrics, logs and traces to the private Collector on TCP 4317 and 4318. The Collector reports diagnostic counts. It has no external exporter in this configuration. The workload still cannot mount Secrets or read them through environment references. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed.
@@ -120,6 +124,8 @@ Each approved domain can contain multiple independently pinned repositories. Use
 | `job` | Job | Manual to prevent accidental repeat execution |
 | `cronjob` | CronJob | Automatic after release approval |
 
-The [offline workload review](containers/) checks one rendered bundle against trusted registration inputs. Run it before approving a revision. The additional profiles have local tests only. Batch policies require the approved image, identity, single completion, a bounded deadline, no credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. Removing its release never deletes it automatically.
+The [offline workload review](containers/) checks one rendered bundle against trusted registration inputs. Run it before approving a revision. The [GKE dry runs](https://github.com/platform-factory/platform-config/pull/64) checked admission for the additional profiles using the [isolated procedure](tests/profile-access.md). They stopped at admission. In a [separate scheduling test](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/development-pilot.md#scheduled-execution), an operator ran a CronJob in a temporary namespace. The generated Job ran a command in the approved Hello World image and completed. This leaves application-specific retries and recovery to test.
+
+Batch policies require the approved image, identity, single completion, a bounded deadline, no credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. Removing its release never deletes it automatically.
 
 AppProjects restrict source, destination and resource kinds. The admission policies scope identities to permitted objects in the domain. Workloads sharing a namespace still depend on trusted review of each pinned repository revision and the shared Argo CD controller. These checks do not establish hostile-tenant isolation.

@@ -1,6 +1,6 @@
 # Review a rendered workload locally
 
-Use [review.py](review.py) to check one workload repository's rendered Kubernetes YAML before proposing a release. The tool reads standard input and makes no cluster, registry or Git calls. It needs Python 3.10+ and PyYAML. The [development release](../README.md) still permits only the pinned Orders Hello World application. A successful review grants no access and changes no admission policy.
+Use [review.py](review.py) to check one workload repository's rendered Kubernetes YAML before proposing a release. The tool reads standard input and makes no cluster, registry or Git calls. It needs Python 3.10+ and PyYAML. The [fleet chart](../README.md#container-workloads) supports all four profiles below. The private deployment example uses an HTTP service in Orders. A successful review grants no access and changes no admission policy.
 
 From the platform-config checkout, choose the expected workload type, namespace, name and full image reference independently of the submitted manifests. Use the approved domain registration, workload binding and build digest. The workload name is also its approved Kubernetes service account name. Never derive approval arguments from the YAML being checked.
 
@@ -36,4 +36,4 @@ The checker rejects unknown fields and extra resources, including infrastructure
 python3 -m unittest discover -s fleet/containers -v
 ```
 
-The [tests](test_review.py) construct synthetic manifests in memory for all four profiles and exercise rejection cases across every controller.
+The separate [GKE admission trial](https://github.com/platform-factory/platform-config/pull/64) used server-side dry runs for the three non-HTTP profiles. The [tests](test_review.py) construct synthetic manifests in memory for all four profiles and exercise rejection cases across every controller.

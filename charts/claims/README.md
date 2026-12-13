@@ -1,21 +1,12 @@
 # charts/claims
 
-A service's databases, from its `claims.yaml`. Only the platform renders this
-chart (ADR-0017 §4).
+> **Single-cluster chart.** The management installer points workload clusters at [fleet](../../fleet/). This chart belongs to the earlier `apps/` root.
+
+This chart turns a service’s [database request](https://github.com/platform-factory/svc-hello/blob/main/claims.yaml) into Cloud SQL resources. A team names each database and sets the engine, region and size. Tier and backups have defaults.
 
 ## Why it is shaped this way
 
-A developer should be able to say five things about a database and nothing
-else: engine, region, size, tier, backups. Under Crossplane that allowlist was
-a custom API the cluster enforced. Here it is enforced by **who runs the
-recipe**: the service's repo supplies one values file, and the platform's own
-Argo CD Application renders this chart with it. The service cannot choose the
-chart, its version, or the project it renders under.
-
-So `values.schema.json` is a security boundary, not a convenience. Every level
-of it is closed, every value a tenant supplies is an enum, a pattern or a
-quoted string, and no template calls `tpl` on a tenant value (ADR-0017 §6).
-Review a change to this chart as policy, not as templating.
+The service repository supplies values. The platform selects the chart, version and Argo CD project. The [schema](values.schema.json) restricts what a team can request, and the templates never call `tpl` on a tenant value. Review changes to these restrictions as policy changes.
 
 ## The inputs
 

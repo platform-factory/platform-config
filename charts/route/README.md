@@ -1,7 +1,8 @@
 # charts/route
 
-One route file from the `edge-config` repo, rendered into the System's
-namespace (ADR-0021 §2, §3).
+> **Single-cluster chart.** The management installer points workload clusters at [fleet](../../fleet/). This chart belongs to the earlier `apps/` root.
+
+This chart turns one route file into resources in the service’s namespace. The [example route](https://github.com/platform-factory/edge-config/blob/main/external/svc-hello/hello-internal.yaml) uses the external gateway because it lives in `external/`, even though its filename contains `internal`.
 
 ## Why it is shaped this way
 

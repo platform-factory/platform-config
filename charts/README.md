@@ -1,5 +1,7 @@
 # Charts
 
+The charts here belong to the earlier single-cluster root. See [fleet](../fleet/) for the domain baseline and workload releases.
+
 Two kinds of chart live here.
 
 **The platform's own charts**, from M2b (ADR-0017): `system/`, everything one
