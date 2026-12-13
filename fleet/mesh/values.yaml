@@ -1,0 +1,38 @@
+revision: pfmesh
+autoscaleEnabled: false
+replicaCount: 1
+resources:
+  requests: {cpu: 50m, memory: 192Mi}
+  limits: {cpu: 500m, memory: 512Mi}
+global:
+  istioNamespace: pf-mesh-control
+  operatorManageWebhooks: true
+  configValidation: false
+  enableReaderRBAC: false
+  istiod:
+    enableAnalysis: false
+  proxy:
+    resources:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {cpu: 250m, memory: 160Mi}
+env:
+  ISTIO_WATCH_NAMESPACE: pf-mesh-test
+  PILOT_ENABLE_GATEWAY_API: "false"
+  PILOT_ENABLE_GATEWAY_API_STATUS: "false"
+  PILOT_ENABLE_GATEWAY_API_DEPLOYMENT_CONTROLLER: "false"
+  PILOT_ENABLE_GATEWAY_API_GATEWAYCLASS_CONTROLLER: "false"
+  PILOT_ENABLE_CONFIG_DISTRIBUTION_TRACKING: "false"
+  PILOT_ENABLE_WORKLOAD_ENTRY_AUTOREGISTRATION: "false"
+  PILOT_ENABLE_WORKLOAD_ENTRY_HEALTHCHECKS: "false"
+sidecarInjectorWebhook:
+  enableNamespacesByDefault: false
+meshConfig:
+  ingressControllerMode: "OFF"
+  discoverySelectors:
+    - matchLabels:
+        kubernetes.io/metadata.name: pf-mesh-control
+    - matchLabels:
+        kubernetes.io/metadata.name: pf-mesh-test
+  defaultConfig:
+    concurrency: 1
+    holdApplicationUntilProxyStarts: true
