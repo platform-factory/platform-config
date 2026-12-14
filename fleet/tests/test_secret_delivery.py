@@ -38,6 +38,7 @@ class SecretDelivery(unittest.TestCase):
         ]
         self.values = dict(
             BASE,
+            gitOwner="sample",
             approvedDomains=[dict(DOMAIN, ownerGroup="orders-team", bindings=rows)],
             controllers={
                 "environment": "development",

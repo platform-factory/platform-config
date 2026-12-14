@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
 
-from check import registration, render, select
+from check import OWNER, bound_domain, registration, render, select
 from domain_access import invoke, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "containers"))
@@ -45,9 +45,10 @@ def bundle():
         {
             "environment": "development",
             "controllerRevision": "",
+            "gitOwner": OWNER,
             "platformProjectId": "qa-dev-platform",
             "releases": releases,
-            "approvedDomains": [{"name": name, "projectId": "qa-dev-" + name, "ready": True}],
+            "approvedDomains": [bound_domain({"name": name, "projectId": "qa-dev-" + name, "ready": True}, releases)],
         }
     )
     (ns,) = select(docs, "Namespace")

@@ -1,56 +1,81 @@
-"""Verify both pinned pilot overlays and the exact historical promotion input."""
+"""Compare every selected application with an independent management handoff.
+
+This offline check never fetches a private repository or grants deployment
+authority. The protected release reader separately verifies workload content,
+provenance, reviews and promotion eligibility.
+"""
 
 import json
-from pathlib import Path
-import re
-import subprocess
+import os
 import sys
-import tempfile
 
 import yaml
+from check import CHART, render, select
 
-from check import CHART, placement, render
-from release import require
-
-HELLO = "https://github.com/platform-factory/hello-world.git"
-REPO_ID = "1495124721"
-
-
-def git(*args):
-    return subprocess.check_output(["git", *map(str, args)], text=True).strip()
+FILES = {
+    "development": "values.yaml",
+    "staging": "values-staging.yaml",
+    "production": "values-production.yaml",
+}
+FIELDS = {"gitOwner", "environment", "platformProjectId", "approvedDomains"}
 
 
-def verify(folder):
-    pin = (CHART.parent / "tests/staging-source.txt").read_text().strip()
-    require(re.fullmatch("[a-f0-9]{40}", pin), "Invalid development commit")
-    git("merge-base", "--is-ancestor", pin, "HEAD")
-    snapshot = folder / "source.yaml"
-    snapshot.write_text(git("show", pin + ":fleet/dev/values.yaml") + "\n")
-    checkout = folder / "hello-world"
-    git("clone", "--quiet", "--no-checkout", HELLO, checkout)
-    for env, filename in (("development", "values.yaml"), ("staging", "values-staging.yaml")):
-        source = CHART / filename
-        child = placement(env)
-        render(child, value_file=source)
-        entries = yaml.safe_load(source.read_text())["releases"]
-        entries = [e for e in entries if (e["name"], e["domain"]) == ("hello-world", "orders")]
-        if not entries:
-            print(env, "no Orders Hello World selection")
+def verify_selection(env, path, handoff, owner):
+    release = yaml.safe_load(path.read_text())
+    if (
+        release.get("releaseEnvironment", "development") != env
+        or release.get("environment", env) != env
+        or "gitOwner" in release
+        or release.get("platformProjectId", "") != ""
+        or release.get("approvedDomains", []) != []
+    ):
+        raise ValueError("Release file cannot override installation placement")
+    if handoff is None:
+        if release["releases"] != [] or release.get("controllers"):
+            raise ValueError(f"Missing management handoff for {env}")
+        handoff = {"environment": env}
+    elif (
+        set(handoff) != FIELDS
+        or handoff["environment"] != env
+        or handoff["gitOwner"] != owner
+        or not owner
+    ):
+        raise ValueError(f"Unexpected management handoff for {env}")
+    apps = select(render(handoff, value_file=path), "Application")
+    expected = {r["domain"] + "-" + r["name"]: r for r in release["releases"]}
+    for app in apps:
+        name = app["metadata"]["name"]
+        spec = app["spec"]
+        source = spec["source"]
+        if "automated" in spec["syncPolicy"]:
+            raise ValueError("Automatic sync is disabled for adopter installations")
+        if spec["project"] == "default":
+            if source["repoURL"] != f"https://github.com/{owner}/platform-config.git":
+                raise ValueError("Wrong controller source")
             continue
-        require(len(entries) == 1, "Ambiguous pilot release")
-        revision = entries[0]["revision"]
-        require(re.fullmatch("[a-f0-9]{40}", revision), "Invalid workload commit")
-        git("-C", checkout, "merge-base", "--is-ancestor", revision, "origin/main")
-        git("-C", checkout, "checkout", "--quiet", "--detach", revision)
-        values = folder / "child.json"
-        values.write_text(json.dumps(child))
-        subprocess.run([
-            sys.executable, str(Path(__file__).with_name("release.py")), str(checkout),
-            str(values), "--repository-id", REPO_ID, "--release", str(source),
-            *(["--promoted-from", str(snapshot)] if env == "staging" else []),
-        ], check=True)
+        entry = expected.pop(name, None)
+        if (
+            not entry
+            or spec["destination"]["namespace"] != entry["domain"]
+            or source["repoURL"] != f"https://github.com/{owner}/{entry['name']}"
+            or source["targetRevision"] != entry["revision"]
+            or app["metadata"]["annotations"]["platform.thecloudgeek.io/repository-id"]
+            != entry["repositoryId"]
+        ):
+            raise ValueError("Unexpected workload selection")
+    if expected:
+        raise ValueError("Selected workload absent from render")
+    return len(apps)
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        verify(Path(directory))
+    try:
+        owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "").lower()
+        handoffs = json.loads(os.environ.get("PF_FLEET_HANDOFFS") or "{}")
+        if not isinstance(handoffs, dict) or handoffs.keys() - FILES.keys():
+            raise ValueError("Unexpected management handoffs")
+        for env, filename in FILES.items():
+            count = verify_selection(env, CHART / filename, handoffs.get(env), owner)
+            print(f"{env}: checked {count} selected applications offline")
+    except (AssertionError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+        sys.exit(f"Fleet selection rejected: {exc}")

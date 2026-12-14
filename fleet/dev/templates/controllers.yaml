@@ -2,21 +2,9 @@
 {{- range .Values.approvedDomains }}
   {{- $domains = append $domains .name }}
 {{- end }}
-{{- $legacy := and .Values.controllerRevision (has "orders" $domains) }}
-{{- if or .Values.controllers $legacy }}
-{{- $pilot := false }}
-{{- if $legacy }}
-  {{- range .Values.releases }}
-    {{- if and (eq .domain "orders") (eq .name "hello-world") (eq (default "http" .profile) "http") }}
-      {{- $pilot = true }}
-    {{- end }}
-  {{- end }}
-{{- end }}
+{{- if .Values.controllers }}
 {{- range $path := list "observability" "secrets" }}
-{{- $revision := $.Values.controllerRevision }}
-{{- if $.Values.controllers }}
-  {{- $revision = get $.Values.controllers (printf "%sRevision" $path) }}
-{{- end }}
+{{- $revision := get $.Values.controllers (printf "%sRevision" $path) }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -29,19 +17,15 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/platform-factory/platform-config.git
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
     targetRevision: {{ $revision | quote }}
     {{- if eq $path "observability" }}
     path: fleet/observability
     helm:
       valuesObject:
         enabled: true
-        allowHelloWorld: {{ $pilot }}
+        allowHelloWorld: false
         export: {}
-    {{- else if $legacy }}
-    path: fleet/secrets
-    directory:
-      include: install.yaml
     {{- else }}
     path: fleet/secrets/bootstrap
     helm:
@@ -53,16 +37,10 @@ spec:
     server: https://kubernetes.default.svc
     namespace: {{ ternary "observability" "argocd" (eq $path "observability") }}
   syncPolicy:
-    automated:
-      selfHeal: true
-      prune: false
     syncOptions:
       - FailOnSharedResource=true
       {{- if eq $path "observability" }}
       - CreateNamespace=true
       {{- end }}
-    retry:
-      limit: 5
-      backoff: {duration: 5s, factor: 2, maxDuration: 2m}
 {{- end }}
 {{- end }}

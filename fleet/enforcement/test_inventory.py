@@ -79,7 +79,7 @@ class Inventory(unittest.TestCase):
         metadata = yaml.safe_load((collector / "Chart.yaml").read_text())
         cls.charts = {
             "pilotControllerRevision": yaml.safe_load(
-                (FLEET / "dev/values.yaml").read_text()
+                (FLEET / "tests/fixtures/pilot-development.yaml").read_text()
             )["controllerRevision"],
             "collector": {
                 "path": "fleet/observability",

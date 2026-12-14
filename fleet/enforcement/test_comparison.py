@@ -1,5 +1,6 @@
 """Exercise the protected reader on real Helm output and two synthetic registrations."""
 
+import os
 import sys
 import unittest
 from copy import deepcopy
@@ -339,7 +340,7 @@ class ReadOnly(unittest.TestCase):
                 for env in rendered
             },
         }
-        assets = BASE / "evidence/policy"
+        assets = Path(os.getenv("PF_TRIAL_EVIDENCE", BASE / "evidence")) / "policy"
         pin = json.loads((assets / "pins.json").read_text())["current"]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "trusted.json"

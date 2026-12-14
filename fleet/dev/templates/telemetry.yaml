@@ -16,7 +16,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/platform-factory/platform-config.git
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
     targetRevision: {{ $.Values.controllers.observabilityRevision | quote }}
     path: fleet/observability
     helm:
@@ -33,15 +33,9 @@ spec:
     server: https://kubernetes.default.svc
     namespace: observability
   syncPolicy:
-    automated:
-      selfHeal: true
-      prune: false
     syncOptions:
       - FailOnSharedResource=true
       - CreateNamespace=true
-    retry:
-      limit: 5
-      backoff: {duration: 5s, factor: 2, maxDuration: 2m}
 {{- end }}
 {{- end }}
 {{- end }}

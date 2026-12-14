@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 import yaml
-from check import CHART, placement, render, select
+from check import CHART, RELEASE, placement, render, select
 
 
 def pins(env):
@@ -21,7 +21,12 @@ def pins(env):
 
 def child(env, **values):
     file = "values.yaml" if env == "development" else "values-staging.yaml"
-    config = dict(placement(env), controllerRevision="", controllers=pins(env))
+    config = dict(
+        placement(env),
+        controllerRevision="",
+        controllers=pins(env),
+        releases=[dict(RELEASE, environment=env)],
+    )
     config.update(values)
     if config["controllers"] is None:
         del config["controllers"]
@@ -56,7 +61,7 @@ class Controllers(unittest.TestCase):
                 if spec["project"] == "default":
                     self.assertEqual(annotations[wave], "0")
                     self.assertIn(source["targetRevision"], ("a" * 40, "b" * 40))
-                    self.assertFalse(spec["syncPolicy"]["automated"]["prune"])
+                    self.assertNotIn("automated", spec["syncPolicy"])
                 else:
                     self.assertEqual(annotations[wave], "1")
                     print(
@@ -82,7 +87,11 @@ class Controllers(unittest.TestCase):
                 invalid=True,
             )
         render(
-            dict(placement("development"), controllers=pins("development")),
+            dict(
+                placement("development"),
+                controllerRevision="a" * 40,
+                controllers=pins("development"),
+            ),
             invalid=True,
         )
 

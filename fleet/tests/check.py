@@ -22,10 +22,37 @@ RELEASE = {
     "approved": True,
     "image": IMAGE,
 }
+
+# Synthetic registration inputs for chart tests only. Real consumers must pass
+# an independent handoff, never derive a binding from a proposed release.
+OWNER = "example-enterprise"
+
+
+def bound_domain(domain, releases):
+    name = domain["name"]
+    return dict(
+        domain,
+        ownerGroup=name + "-engineering",
+        bindings=[
+            {
+                "name": r["name"],
+                "profile": r.get("profile", "http"),
+                "repository": OWNER + "/" + r["name"],
+                "repositoryId": r["repositoryId"],
+                "registryRevision": "a" * 40,
+                "registrationRevision": "b" * 40,
+            }
+            for r in releases
+            if r["domain"] == name
+        ],
+    )
+
+
 BASE = {
+    "gitOwner": OWNER,
     "controllerRevision": "",
     "platformProjectId": PLATFORM,
-    "approvedDomains": [DOMAIN],
+    "approvedDomains": [bound_domain(DOMAIN, [RELEASE])],
     "releases": [RELEASE],
 }
 
@@ -71,8 +98,11 @@ def placement(environment):
     ]
     return {
         "environment": environment,
+        "gitOwner": OWNER,
         "platformProjectId": f"example-{suffix}-platform",
-        "approvedDomains": [dict(DOMAIN, projectId=f"example-{suffix}-orders")],
+        "approvedDomains": [
+            bound_domain(dict(DOMAIN, projectId=f"example-{suffix}-orders"), [RELEASE])
+        ],
     }
 
 
@@ -118,9 +148,7 @@ class Placements(unittest.TestCase):
                     annotations["platform.thecloudgeek.io/repository-id"],
                     RELEASE["repositoryId"],
                 )
-                self.assertEqual(
-                    "automated" in app["spec"]["syncPolicy"], env != "production"
-                )
+                self.assertNotIn("automated", app["spec"]["syncPolicy"])
                 (ns,) = select(docs, "Namespace")
                 self.assertEqual(
                     ns["metadata"]["labels"]["platform.thecloudgeek.io/environment"],
@@ -151,8 +179,11 @@ class Placements(unittest.TestCase):
                 BASE,
                 releases=[RELEASE, worker, job, cron, other],
                 approvedDomains=[
-                    DOMAIN,
-                    dict(DOMAIN, name="payments", projectId="example-dev-payments"),
+                    bound_domain(DOMAIN, [RELEASE, worker, job, cron]),
+                    bound_domain(
+                        dict(DOMAIN, name="payments", projectId="example-dev-payments"),
+                        [other],
+                    ),
                 ],
             )
         )
@@ -214,29 +245,37 @@ class Placements(unittest.TestCase):
 class Fleet(unittest.TestCase):
     def test_platform_controllers(self):
         revision = "a" * 40
-        apps = select(render(dict(BASE, controllerRevision=revision)), "Application")
+        controllers = {
+            "environment": "development",
+            "observabilityRevision": revision,
+            "secretsRevision": revision,
+        }
+        apps = select(render(dict(BASE, controllers=controllers)), "Application")
         self.assertEqual(len(apps), 3)
         platform = {
             a["spec"]["source"]["path"]: a["spec"]
             for a in apps
             if a["spec"]["project"] == "default"
         }
-        self.assertEqual(set(platform), {"fleet/observability", "fleet/secrets"})
+        self.assertEqual(
+            set(platform), {"fleet/observability", "fleet/secrets/bootstrap"}
+        )
         for spec in platform.values():
             self.assertEqual(spec["source"]["targetRevision"], revision)
             self.assertEqual(
                 spec["source"]["repoURL"],
-                "https://github.com/platform-factory/platform-config.git",
+                f"https://github.com/{OWNER}/platform-config.git",
             )
-            self.assertFalse(spec["syncPolicy"]["automated"]["prune"])
+            self.assertNotIn("automated", spec["syncPolicy"])
         self.assertEqual(
-            platform["fleet/secrets"]["source"]["directory"]["include"], "install.yaml"
+            platform["fleet/secrets/bootstrap"]["source"]["helm"]["valuesObject"],
+            {"environment": "development", "domains": ["orders"]},
         )
         collector = platform["fleet/observability"]
         self.assertEqual(collector["destination"]["namespace"], "observability")
         self.assertEqual(
             collector["source"]["helm"]["valuesObject"],
-            {"enabled": True, "allowHelloWorld": True, "export": {}},
+            {"enabled": True, "allowHelloWorld": False, "export": {}},
         )
         render(dict(BASE, controllerRevision="main"), invalid=True)
         render(
@@ -248,7 +287,7 @@ class Fleet(unittest.TestCase):
 
     def test_empty_root(self):
         # Explicitly empty release selection also works after activation in Git.
-        self.assertEqual(render({"releases": []}), [])
+        self.assertEqual(render({}), [])
 
     def test_ready_domain_no_grant_or_workload_by_default(self):
         objects = render(dict(BASE, releases=[]))
@@ -288,8 +327,15 @@ class Fleet(unittest.TestCase):
             dict(
                 BASE,
                 approvedDomains=[
-                    dict(DOMAIN, groupEmail="orders@example.invalid"),
-                    dict(DOMAIN, name="customers", projectId="example-dev-customers"),
+                    bound_domain(
+                        dict(DOMAIN, groupEmail="orders@example.invalid"), [RELEASE]
+                    ),
+                    bound_domain(
+                        dict(
+                            DOMAIN, name="customers", projectId="example-dev-customers"
+                        ),
+                        [],
+                    ),
                 ],
             )
         )
@@ -356,7 +402,7 @@ class Fleet(unittest.TestCase):
             spec["source"],
             {
                 "path": "k8s/dev",
-                "repoURL": "https://github.com/platform-factory/hello-world",
+                "repoURL": f"https://github.com/{OWNER}/hello-world",
                 "targetRevision": RELEASE["revision"],
             },
         )
@@ -374,8 +420,7 @@ class Fleet(unittest.TestCase):
             {x["kind"] for x in project["spec"]["namespaceResourceWhitelist"]},
             {"Service", "Deployment"},
         )
-        self.assertFalse(spec["syncPolicy"]["automated"]["prune"])
-        self.assertTrue(spec["syncPolicy"]["automated"]["selfHeal"])
+        self.assertNotIn("automated", spec["syncPolicy"])
 
     def test_linked_workload_service_account(self):
         email = "hello-world@example-dev-orders.iam.gserviceaccount.com"
@@ -424,7 +469,11 @@ class Fleet(unittest.TestCase):
         ]:
             with self.subTest(override=override):
                 render(
-                    dict(BASE, approvedDomains=[DOMAIN | override], releases=[]),
+                    dict(
+                        BASE,
+                        approvedDomains=[bound_domain(DOMAIN, []) | override],
+                        releases=[],
+                    ),
                     invalid=True,
                 )
         for override in [

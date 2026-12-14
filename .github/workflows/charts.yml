@@ -1,14 +1,5 @@
-# This repository's first CI (ADR-0017 §6): the charts' schemas are now the
-# boundary between a tenant and the platform, so every pull request renders
-# them the way Argo CD will and tries every refusal.
-#
-# What it checks, and why, is at the top of scripts/check_charts.py. In short:
-# every must-fail case in tests/charts/cases.yaml is refused for the reason it
-# names; every environment key is required; a claims.yaml cannot change the
-# platform's facts; the real tenant files render; and svc-hello's database
-# renders what is live.
-#
-# Required for main by the repository ruleset.
+# Adopter checks use the current fleet chart. Only the historical upstream
+# checkout needs legacy tenant fixtures from the original organization.
 name: charts
 
 on:
@@ -24,10 +15,6 @@ jobs:
     name: render and refuse
     runs-on: ubuntu-latest
     steps:
-      - name: Verify the public preview repository identity
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: test "$(gh api repos/platform-factory/hello-world --jq .id)" = 1495124721
       - name: Install offline validation dependencies
         run: python3 -m pip install 'cel-python==0.5.0' 'PyYAML==6.0.3'
 
@@ -36,13 +23,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The real tenant files and retired list. The systems repo is public, so
-      # no token is needed.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Load historical tenants for the original project
+        if: github.repository_owner == 'platform-factory'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-          repository: platform-factory/systems
-          ref: main
+          repository: ${{ github.repository_owner }}/systems
+          ref: b8b723bce936aebb9b52c6d3cc5b77f3914a70de
           path: systems-repo
 
       - name: Install Helm 3.19.4, the version Argo CD v3.4.6 bundles
@@ -57,7 +44,8 @@ jobs:
           sudo mv linux-amd64/helm /usr/local/bin/helm
           helm version --short
 
-      - name: Check the charts
+      - name: Check historical charts
+        if: github.repository_owner == 'platform-factory'
         env:
           # A pull request's base branch, or the branch pushed to.
           BRANCH: ${{ github.base_ref || github.ref_name }}
@@ -66,6 +54,7 @@ jobs:
       - name: Verify downstream workload isolation and placement
         run: |
           HELM=helm python3 fleet/tests/check.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p 'test_*access.py'
 
       - name: Check the opt-in private development controllers
@@ -80,9 +69,13 @@ jobs:
       - name: Verify the offline container review profiles
         run: python3 -B -m unittest discover -s fleet/containers
 
-      - name: Check actual release overlays, admission and promotion
+      - name: Check admission, credentials and readiness
         run: |
           python3 -B fleet/tests/admission.py
           python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py
           python3 -B -m unittest discover -s fleet/enforcement -p test_readiness.py
-          python3 -B fleet/tests/selected.py
+
+      - name: Compare selections with approved placement
+        env:
+          PF_FLEET_HANDOFFS: ${{ vars.PF_FLEET_HANDOFFS }}
+        run: python3 -B fleet/tests/selected.py

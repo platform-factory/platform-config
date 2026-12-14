@@ -38,6 +38,7 @@ class ProtectedSignals(unittest.TestCase):
         ]
         inputs = dict(
             BASE,
+            gitOwner="example",
             approvedDomains=domains,
             controllers=dict(
                 pins("development"),
@@ -48,6 +49,11 @@ class ProtectedSignals(unittest.TestCase):
         protected = [x for x in outputs if x["metadata"]["name"].startswith("pf-otel-")]
         self.assertEqual(len(protected), 2)
         for app in protected:
+            self.assertEqual(
+                app["spec"]["source"]["repoURL"],
+                "https://github.com/example/platform-config.git",
+            )
+            self.assertNotIn("automated", app["spec"]["syncPolicy"])
             values = app["spec"]["source"]["helm"]["valuesObject"]
             self.assertEqual(values["secure"]["ownerGroup"], "orders-engineering")
             raw = subprocess.check_output(

@@ -137,8 +137,8 @@ def main():
     args = parser.parse_args()
     child = yaml.safe_load(args.child.read_text())
     require(
-        set(child) == {"platformProjectId", "environment", "approvedDomains"},
-        "Supply only the three management handoff fields",
+        set(child) == {"gitOwner", "platformProjectId", "environment", "approvedDomains"},
+        "Supply only the four management handoff fields",
     )
     environment = child["environment"]
     require(

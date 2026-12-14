@@ -1,5 +1,6 @@
 import gzip
 import json
+import os
 import sys
 import unittest
 from base64 import b64decode, b64encode
@@ -18,15 +19,14 @@ sys.path[:0] = [
         HERE.parent / "containers",
     )
 ]
+from closure import assess, subject
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from evaluator.records import digest
 from tests.test_approval import signed
+from trials import recorded, trial, with_rescan
 from trusted_build.remediate import verified_outcome
 
-from closure import assess, subject
-from trials import recorded, trial, with_rescan
-
-DATA = ROOT / "evidence/build"
+DATA = Path(os.getenv("PF_TRIAL_EVIDENCE", ROOT / "evidence")) / "build"
 
 
 def bind_test_receipt(job, pair, root):

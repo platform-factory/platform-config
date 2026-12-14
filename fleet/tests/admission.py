@@ -4,7 +4,18 @@ import sys
 import unittest
 from pathlib import Path
 
-from check import BASE, CHART, IMAGE, RELEASE, placement, registration, render, select
+from check import (
+    BASE,
+    CHART,
+    DOMAIN,
+    IMAGE,
+    RELEASE,
+    bound_domain,
+    placement,
+    registration,
+    render,
+    select,
+)
 from release import check_resources, permitted
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "containers"))
@@ -34,7 +45,13 @@ class Admission(unittest.TestCase):
             registration("reconcile", "job", 201),
             registration("report", "cronjob", 202),
         ]
-        docs = render(dict(BASE, releases=[RELEASE, *entries]))
+        docs = render(
+            dict(
+                BASE,
+                releases=[RELEASE, *entries],
+                approvedDomains=[bound_domain(DOMAIN, [RELEASE, *entries])],
+            )
+        )
         policies = {
             d["metadata"]["name"].split(".")[0]: d["spec"]
             for d in select(docs, "ValidatingAdmissionPolicy")

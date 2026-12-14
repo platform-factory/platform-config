@@ -1,15 +1,15 @@
 # Platform Factory workload configuration
 
-Each workload cluster runs its own Argo CD. [Management](https://github.com/platform-factory/platform-management) supplies the environment, project IDs and approved domains. The [fleet chart](fleet/) creates a namespace for each domain and deploys the releases selected for that environment.
+Each workload cluster runs its own Argo CD. Management supplies the adopter’s Git owner, environment, project IDs and approved domains with repository bindings. The [fleet chart](fleet/) prepares the namespaces and selected applications. All release lists start empty and sync is manual.
 
 | Task | Files and checks |
 |---|---|
-| Select an image and workload revision | [Development](fleet/dev/values.yaml) or [staging](fleet/dev/values-staging.yaml). Both use the chart in `fleet/dev`. |
+| Select an image and workload revision | [Development](fleet/dev/values.yaml), [staging](fleet/dev/values-staging.yaml) or [production](fleet/dev/values-production.yaml) use the chart in `fleet/dev`. |
 | Check the workload | [Container profiles](fleet/containers/) and [release verification](fleet/README.md#verify) cover different stages of review. |
 | Inspect development controllers | [OpenTelemetry](fleet/observability/) and [Sealed Secrets](fleet/secrets/) use separate pinned sources. |
 | Understand service identity | The [Istio test](fleet/mesh/) used its own namespace and a second copy of the image. |
 
-[Trace a release](https://github.com/platform-factory/platform-factory/blob/main/docs/design/workload-delivery.md) to see how workload revisions and image digests fit together. Production is a chart option only. Management currently has no production target.
+[Check placement](fleet/README.md#verify) locally. The adoption candidate can plan and render production. A successful render has no deployment authority.
 
 [Which controls apply to a workload?](https://github.com/platform-factory/platform-factory/blob/main/docs/security.md)
 

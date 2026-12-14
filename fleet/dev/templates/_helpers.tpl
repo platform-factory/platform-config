@@ -4,8 +4,8 @@
   {{- if ne $env (default "development" .Values.releaseEnvironment) -}}
     {{- fail "select the release file matching the management environment" -}}
   {{- end -}}
-  {{- if and (ne $env "development") .Values.controllerRevision -}}
-    {{- fail "the pilot controllers belong to development only" -}}
+  {{- if and (or .Values.platformProjectId .Values.controllers .Values.releases) (empty .Values.gitOwner) -}}
+    {{- fail "management must supply the adopter gitOwner for a provisioned environment" -}}
   {{- end -}}
   {{- if and .Values.controllers (or .Values.controllerRevision (ne .Values.controllers.environment $env) (empty .Values.platformProjectId)) -}}
     {{- fail "controller pins require a matching provisioned environment and an empty legacy pin" -}}
@@ -20,7 +20,6 @@
   {{- $bindings := dict -}}
   {{- $boundIDs := dict -}}
   {{- $pins := dict -}}
-  {{- $strict := false -}}
   {{- range .Values.approvedDomains -}}
     {{- if empty $.Values.platformProjectId }}{{ fail "a provisioned domain requires platformProjectId" }}{{ end -}}
     {{- if or (hasPrefix "kube-" .name) (hasPrefix "gke-" .name) (hasPrefix "cnrm-" .name)
@@ -37,32 +36,23 @@
     {{- end -}}
     {{- $_ := set $projects .projectId .name -}}
     {{- $_ := set $domains .name .projectId -}}
-    {{- if hasKey . "bindings" -}}
-      {{- $strict = true -}}
-      {{- if not .ownerGroup }}{{ fail "missing logical owner" }}{{ end -}}
-      {{- $name := .name -}}
-      {{- range .bindings -}}
-        {{- if or (hasKey $bindings .name) (hasKey $boundIDs .repositoryId) (ne (base .repository) .name) -}}
-          {{- fail "conflicting workload binding" -}}
-        {{- end -}}
-        {{- $workload := .name -}}
-        {{- range .secretNames -}}
-          {{- if or (empty $.Values.controllers) (not (has . (list (printf "%s-app" $workload) (printf "%s-otlp" $workload)))) -}}
-            {{- fail "secret delivery requires a pinned controller and workload assignment" -}}
-          {{- end -}}
-        {{- end -}}
-        {{- $_ := set $bindings .name (list $name .repositoryId .profile) -}}
-        {{- $_ := set $boundIDs .repositoryId true -}}
-        {{- $_ := set $pins .registryRevision true -}}
+    {{- $name := .name -}}
+    {{- range .bindings -}}
+      {{- if or (hasKey $bindings .name) (hasKey $boundIDs .repositoryId) (ne .repository (printf "%s/%s" $.Values.gitOwner .name)) -}}
+        {{- fail "conflicting workload binding" -}}
       {{- end -}}
+      {{- $workload := .name -}}
+      {{- range .secretNames -}}
+        {{- if or (empty $.Values.controllers) (not (has . (list (printf "%s-app" $workload) (printf "%s-otlp" $workload)))) -}}
+          {{- fail "secret delivery requires a pinned controller and workload assignment" -}}
+        {{- end -}}
+      {{- end -}}
+      {{- $_ := set $bindings .name (list $name .repositoryId .profile) -}}
+      {{- $_ := set $boundIDs .repositoryId true -}}
+      {{- $_ := set $pins .registryRevision true -}}
     {{- end -}}
   {{- end -}}
   {{- if gt (len $pins) 1 }}{{ fail "mixed registry revisions" }}{{ end -}}
-  {{- if $strict -}}
-    {{- range .Values.approvedDomains -}}
-      {{- if not (hasKey . "bindings") }}{{ fail "mixed legacy and registered domains" }}{{ end -}}
-    {{- end -}}
-  {{- end -}}
   {{- $workloads := dict -}}
   {{- $repositoryIds := dict -}}
   {{- $applications := dict -}}
@@ -71,7 +61,7 @@
       {{- fail "release belongs to a different environment" -}}
     {{- end -}}
     {{- if not (hasKey $domains .domain) }}{{ fail "release has no approved domain" }}{{ end -}}
-    {{- if and $strict (not (deepEqual (get $bindings .name) (list .domain .repositoryId (default "http" .profile)))) -}}
+    {{- if not (deepEqual (get $bindings .name) (list .domain .repositoryId (default "http" .profile))) -}}
       {{- fail "release does not match registration" -}}
     {{- end -}}
     {{- $app := printf "%s-%s" .domain .name -}}

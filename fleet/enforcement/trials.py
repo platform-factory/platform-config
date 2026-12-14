@@ -1,16 +1,16 @@
 """Synthetic inputs for the promotion and AdmissionReview exercises."""
 
+import os
 from base64 import b64decode
 from copy import deepcopy
 from pathlib import Path
 
+from comparison import registration
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from evaluator.records import loads
 from fixtures.trial import package_inputs, unsigned_template
 from prepare import resources
 from trusted_build.examples import fixture
-
-from comparison import registration
 
 
 def trial(
@@ -105,7 +105,14 @@ def trial(
 
 
 def recorded():
-    root = Path(__file__).resolve().parents[3] / "evidence/build"
+    root = (
+        Path(
+            os.getenv(
+                "PF_TRIAL_EVIDENCE", Path(__file__).resolve().parents[3] / "evidence"
+            )
+        )
+        / "build"
+    )
     return (
         loads((root / "B04-pairs.json").read_bytes()),
         loads((root / "B04-bindings.json").read_bytes()),
@@ -130,6 +137,7 @@ def admission(obj, actor="gitops", uid="review-1"):
 def with_rescan(packet, trust, key):
     """Sign the normalized reader scan with a separate disposable scanner identity."""
     from base64 import b64encode
+
     from evaluator.decision import rescan_subject
     from evaluator.records import digest
     from tests.test_approval import signed
