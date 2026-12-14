@@ -65,3 +65,9 @@ A configuration change rolls the Deployment. After rotating a Secret in place, r
 ## Removal
 
 For a Helm-managed trial, stop any senders, then run `helm uninstall otel --namespace observability --kube-context "$DEV_CONTEXT"`. The namespace and externally managed Secret remain. Remove any optional sender settings in the workload release separately.
+
+## Test persistence locally
+
+Run `bash fleet/observability/tests/restart.sh /absolute/path/to/hello-world` from this repository with Docker, Bash, Git, OpenSSL, curl and Python 3. Use a clean, trusted checkout of the instrumented fixture. The script builds the image and starts a pinned Grafana LGTM development backend with a disposable volume and loopback-only HTTP ports. It requires the default localhost test settings and should run on a private workstation.
+
+The test sends a single traced greeting and checks that the trace and log share an ID. It checks the successful request metric for the same service instance, release, environment, route and namespace. It then stops the sender, restarts the backend and repeats the queries without another request. Cleanup removes its containers, network and volume. Image layers may remain cached. The test bypasses the in-cluster collector. A restart on one host does not establish durable cloud storage, disaster recovery or alert delivery.
