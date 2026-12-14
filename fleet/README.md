@@ -39,7 +39,7 @@ For a team-built image, [prepare and review the container](containers/#prepare-a
 
 The development fixture is one HTTP workload, `platform-factory/hello-world` in `orders`. Its [AppProject](dev/templates/releases.yaml) accepts only its repository, local namespace, Deployments and Services. The policy checks the workload identity, image digest, container count and private Service. The controller receives a pinned Git revision. The rendered workload needs a matching digest in its own `k8s/dev` overlay, with the replica count changed from zero to one.
 
-In a release PR, edit only `releases` in the selected environment file. Obtain the numeric GitHub ID from the verified registration binding and compare it with the current repository. Example values below are illustrative.
+Change only `releases` in the target environment file. For a Hello World staging change, also record the matching [development source](tests/staging-source.txt) in the same pull request. Obtain the numeric GitHub ID from the verified registration binding and compare it with the current repository. Example values below are illustrative.
 
 ```yaml
 releases:
@@ -77,17 +77,25 @@ The release check compares revision, identity, manifest count, replica count, na
 
 ### Promote the fixture to staging
 
-1. Save the reviewed development values outside the working tree as a record of the source digest. In the workload repository, update only the staging overlay to one replica and the same full image reference. Review and merge that change. The overlay commit can differ from the development commit.
-2. In [values-staging.yaml](dev/values-staging.yaml), keep `releaseEnvironment: staging` and `controllerRevision: ""`. Add the release with `environment: staging`, the same GitHub repository ID and digest, and the new full overlay commit SHA. Confirm staging node pull access independently. A development change never promotes an image to staging.
-3. Check the trusted checkout at that commit against the actual staging handoff. After the separate staging release merges, run the live check with the staging context.
+1. Find the full 40-character `platform-config` commit that selected the approved image in development. It must be an ancestor of the branch under review. Save its `fleet/dev/values.yaml` as `../approved-development.yaml` outside the checkout.
+2. In the workload repository, update only the staging overlay to one replica and the same full image reference. Review and merge that change. The overlay commit can differ from the development commit.
+3. In [values-staging.yaml](dev/values-staging.yaml), keep `releaseEnvironment: staging` and `controllerRevision: ""`. Add the release with `environment: staging`, the same GitHub repository ID and digest, and the new full overlay commit SHA. Confirm staging node pull access independently. A development change never promotes an image to staging.
+4. Write the development `platform-config` commit to [staging-source.txt](tests/staging-source.txt). Keep it distinct from the `hello-world` overlay commit in the staging values. The required check compares the historical development repository ID and full image reference with staging.
+5. Check the trusted workload checkout at the staging overlay commit against the staging handoff. From the `platform-config` root, run both checks below with full Git history and network access to the public Hello World repository.
 
 ```sh
 python3 fleet/tests/release.py ../hello-world ../staging-child.yaml \
   --repository-id "$VERIFIED_REPOSITORY_ID" --promoted-from ../approved-development.yaml
+python3 -B fleet/tests/selected.py
+```
+
+After the staging change merges, run the live check with the staging context.
+
+```sh
 bash fleet/tests/live.sh "$STAGING_CONTEXT" "$STAGING_PLATFORM_PROJECT" staging
 ```
 
-Use `--promoted-from` to compare with the source snapshot at promotion time. Later development releases or rollbacks do not change the staging pin.
+Use `--promoted-from` to compare with the source snapshot at promotion time. Keep the staging pin when development moves on. For a staging rollback, restore the matching source pin along with the reviewed overlay revision and digest.
 
 With the intended development context selected explicitly, an operator can check the private application.
 
