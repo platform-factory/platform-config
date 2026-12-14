@@ -5,6 +5,7 @@ import re
 import sys
 
 import yaml
+from secret_refs import check_pod
 
 LABEL = "app.kubernetes.io/name"
 KINDS = {
@@ -71,7 +72,7 @@ def resources(spec):
         )
 
 
-def pod_template(template, name, image, kind, namespace):
+def pod_template(template, name, image, kind, namespace, declarations):
     fields(template, "template", "metadata spec")
     require(
         template["metadata"] == {"labels": {LABEL: name}},
@@ -82,7 +83,7 @@ def pod_template(template, name, image, kind, namespace):
         template["spec"],
         "pod",
         "serviceAccountName automountServiceAccountToken securityContext containers",
-        "restartPolicy",
+        "restartPolicy volumes" if declarations else "restartPolicy",
     )
     require(
         pod["serviceAccountName"] == name
@@ -111,8 +112,9 @@ def pod_template(template, name, image, kind, namespace):
         containers[0],
         "container",
         "name image securityContext resources" + extra,
-        "env",
+        "env volumeMounts" if declarations else "env",
     )
+    check_pod(pod, namespace, name, declarations)
     if "env" in c:
         require(
             (namespace, name, kind) == ("orders", "hello-world", "http")
@@ -180,7 +182,7 @@ def schedule(value):
             integer(int(token), low, high, "schedule field")
 
 
-def review(data, kind, namespace, name, image):
+def review(data, kind, namespace, name, image, *, declarations=()):
     require(0 < len(data) <= MAX_BYTES, "Expected at most 64 KiB of rendered YAML")
     for slug in (name, namespace):
         require(
@@ -266,7 +268,7 @@ def review(data, kind, namespace, name, image):
         template = job_template(
             fields(cron["jobTemplate"], "jobTemplate", "spec")["spec"]
         )
-    pod_template(template, name, image, kind, namespace)
+    pod_template(template, name, image, kind, namespace, declarations)
 
 
 def main():

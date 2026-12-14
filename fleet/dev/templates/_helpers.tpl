@@ -7,6 +7,9 @@
   {{- if and (ne $env "development") .Values.controllerRevision -}}
     {{- fail "the pilot controllers belong to development only" -}}
   {{- end -}}
+  {{- if and .Values.controllers (or .Values.controllerRevision (ne .Values.controllers.environment $env) (empty .Values.platformProjectId)) -}}
+    {{- fail "controller pins require a matching provisioned environment and an empty legacy pin" -}}
+  {{- end -}}
   {{- $suffix := printf "-%s-platform" (include "fleet.overlay" .) -}}
   {{- if and .Values.platformProjectId (not (hasSuffix $suffix .Values.platformProjectId)) -}}
     {{- fail "platform project does not match the selected environment" -}}
@@ -14,6 +17,10 @@
   {{- $prefix := trimSuffix "platform" .Values.platformProjectId -}}
   {{- $projects := dict -}}
   {{- $domains := dict -}}
+  {{- $bindings := dict -}}
+  {{- $boundIDs := dict -}}
+  {{- $pins := dict -}}
+  {{- $strict := false -}}
   {{- range .Values.approvedDomains -}}
     {{- if empty $.Values.platformProjectId }}{{ fail "a provisioned domain requires platformProjectId" }}{{ end -}}
     {{- if or (hasPrefix "kube-" .name) (hasPrefix "gke-" .name) (hasPrefix "cnrm-" .name)
@@ -30,6 +37,31 @@
     {{- end -}}
     {{- $_ := set $projects .projectId .name -}}
     {{- $_ := set $domains .name .projectId -}}
+    {{- if hasKey . "bindings" -}}
+      {{- $strict = true -}}
+      {{- if not .ownerGroup }}{{ fail "missing logical owner" }}{{ end -}}
+      {{- $name := .name -}}
+      {{- range .bindings -}}
+        {{- if or (hasKey $bindings .name) (hasKey $boundIDs .repositoryId) (ne (base .repository) .name) -}}
+          {{- fail "conflicting workload binding" -}}
+        {{- end -}}
+        {{- $workload := .name -}}
+        {{- range .secretNames -}}
+          {{- if or (empty $.Values.controllers) (not (has . (list (printf "%s-app" $workload) (printf "%s-otlp" $workload)))) -}}
+            {{- fail "secret delivery requires a pinned controller and workload assignment" -}}
+          {{- end -}}
+        {{- end -}}
+        {{- $_ := set $bindings .name (list $name .repositoryId .profile) -}}
+        {{- $_ := set $boundIDs .repositoryId true -}}
+        {{- $_ := set $pins .registryRevision true -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if gt (len $pins) 1 }}{{ fail "mixed registry revisions" }}{{ end -}}
+  {{- if $strict -}}
+    {{- range .Values.approvedDomains -}}
+      {{- if not (hasKey . "bindings") }}{{ fail "mixed legacy and registered domains" }}{{ end -}}
+    {{- end -}}
   {{- end -}}
   {{- $workloads := dict -}}
   {{- $repositoryIds := dict -}}
@@ -39,8 +71,11 @@
       {{- fail "release belongs to a different environment" -}}
     {{- end -}}
     {{- if not (hasKey $domains .domain) }}{{ fail "release has no approved domain" }}{{ end -}}
+    {{- if and $strict (not (deepEqual (get $bindings .name) (list .domain .repositoryId (default "http" .profile)))) -}}
+      {{- fail "release does not match registration" -}}
+    {{- end -}}
     {{- $app := printf "%s-%s" .domain .name -}}
-    {{- if or (gt (len $app) 63) (hasKey $applications $app) (has $app (list "dev-observability-bootstrap" "dev-secrets-bootstrap" "workload-root")) -}}
+    {{- if or (hasPrefix "pf-otel-" $app) (gt (len $app) 63) (hasKey $applications $app) (has $app (list "dev-observability-bootstrap" "dev-secrets-bootstrap" "dev-sealed-secrets" "staging-observability-bootstrap" "staging-secrets-bootstrap" "staging-sealed-secrets" "prod-observability-bootstrap" "prod-secrets-bootstrap" "prod-sealed-secrets" "workload-root")) -}}
       {{- fail "invalid or conflicting Argo CD application name" -}}
     {{- end -}}
     {{- if or (eq .name "default") (eq .name .domain) (hasKey $workloads .name) (hasKey $repositoryIds .repositoryId) -}}

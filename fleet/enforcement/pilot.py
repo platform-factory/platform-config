@@ -1,0 +1,170 @@
+"""Reproduce the fixed v0.2.0 comparison offline, including the original staging input."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+import yaml
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+HERE = Path(__file__).resolve().parent
+BASE = HERE.parents[2]
+sys.path[:0] = [str(HERE), str(BASE / "platform-policies"), str(HERE.parent / "tests")]
+from check import placement
+from evaluator.records import digest, loads
+from release.package import verify
+
+from comparison import compare, normalize, unknown
+
+SOURCES = {
+    "development": "cca56b3e26d0f76562ea1cf1ebdcf27ccfd9991f",
+    "staging": "989361e55bf83ccc04e2ac7a67b19dd38397866b",
+}
+AT = "2026-12-13T23:00:00Z"
+
+
+def git(repo, *args):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", BASE / repo, *args], timeout=30
+    )
+
+
+def snapshot(repo, revision, directory, path):
+    git(repo, "merge-base", "--is-ancestor", revision, "origin/main")
+    data = git(repo, "archive", revision, "--", path)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        if any(not (entry.isfile() or entry.isdir()) for entry in archive):
+            raise ValueError("Only regular files and directories are permitted")
+        archive.extractall(directory, filter="data")
+
+
+def run():
+    assets = BASE / "evidence/policy"
+    pin = loads((assets / "pins.json").read_bytes())["current"]
+    policy = verify(
+        loads((assets / "current.json").read_bytes()),
+        Ed25519PublicKey.from_public_bytes((assets / "test.pub").read_bytes()),
+        pin,
+        consumer="comparison/v1",
+        test=True,
+    )
+    release = loads(
+        (BASE.parent / "review/release-v0.2.0/assets/manifest.json").read_bytes()
+    )
+    revision = release["repositories"]["platform-config"]
+    if (
+        revision
+        != loads((BASE / "evidence/upstream.json").read_bytes())["platform-config"]
+    ):
+        raise ValueError("Select the reviewed v0.2.0 chart")
+    frozen = (
+        git("platform-config", "show", revision + ":fleet/tests/staging-source.txt")
+        .decode()
+        .strip()
+    )
+    git("platform-config", "merge-base", "--is-ancestor", frozen, revision)
+    saved = loads(
+        git("platform-config", "show", frozen + ":fleet/dev/values.yaml"), authored=True
+    )
+    reports = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        snapshot("platform-config", revision, root, "fleet/dev")
+        chart = root / "fleet/dev"
+        for environment, short in [("development", "dev"), ("staging", "staging")]:
+            path = chart / ("values.yaml" if short == "dev" else "values-staging.yaml")
+            child = list(
+                filter(
+                    None,
+                    yaml.safe_load_all(
+                        subprocess.check_output(
+                            [
+                                os.getenv("HELM", "helm"),
+                                "template",
+                                "test",
+                                chart,
+                                "--namespace",
+                                "argocd",
+                                "--kube-version",
+                                "1.34.0",
+                                "-f",
+                                path,
+                                "-f",
+                                "-",
+                            ],
+                            input=json.dumps(placement(environment)).encode(),
+                            timeout=30,
+                        )
+                    ),
+                )
+            )
+            (selection,) = loads(path.read_bytes(), authored=True)["releases"]
+            if short == "staging" and not any(
+                all(
+                    x[k] == selection[k]
+                    for k in ("domain", "name", "image", "repositoryId")
+                )
+                for x in saved["releases"]
+            ):
+                raise ValueError("Promotion does not match saved development input")
+            repo = selection["name"]
+            source = SOURCES[environment]
+            git(repo, "merge-base", "--is-ancestor", source, selection["revision"])
+            snapshot(repo, selection["revision"], root / short, "k8s")
+            docs = list(
+                yaml.safe_load_all(
+                    subprocess.check_output(
+                        ["kubectl", "kustomize", root / short / "k8s" / short],
+                        timeout=30,
+                    )
+                )
+            )
+            request = normalize(
+                selection,
+                child,
+                docs,
+                change=revision,
+                source=source,
+                environment=environment,
+                repository="platform-factory/" + repo,
+            )
+            expected = release["pilot_workload_selections"][short]
+            if (request["digest"], request["overlay"]) != (
+                expected["image_digest"],
+                expected["overlay_commit"],
+            ):
+                raise ValueError("Selection differs from manifest")
+            proposed = compare(
+                request,
+                None,
+                unknown(request, policy, AT),
+                policy,
+                digest(policy),
+                AT,
+                risks=None,
+            )
+            reports.append({"current": "selected", "proposed": proposed})
+    candidate = release["unpromoted_build"]
+    if any(x["proposed"]["request"]["digest"] == candidate["digest"] for x in reports):
+        raise ValueError("Candidate unexpectedly selected")
+    return {
+        "mode": "report-only",
+        "package": pin,
+        "promotionSource": frozen,
+        "comparisons": reports,
+        "candidate": {
+            "status": "unselected",
+            "digest": candidate["digest"],
+            "source": candidate["source"],
+            "verification": "historical release receipt only",
+        },
+    }
+
+
+if __name__ == "__main__":
+    print(json.dumps(run(), indent=2))

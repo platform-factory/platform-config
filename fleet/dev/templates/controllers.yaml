@@ -1,35 +1,53 @@
+{{- $domains := list }}
+{{- range .Values.approvedDomains }}
+  {{- $domains = append $domains .name }}
+{{- end }}
+{{- $legacy := and .Values.controllerRevision (has "orders" $domains) }}
+{{- if or .Values.controllers $legacy }}
 {{- $pilot := false }}
-{{- range .Values.releases }}
-  {{- if and (eq .domain "orders") (eq .name "hello-world") (eq (default "http" .profile) "http") }}
-    {{- $pilot = true }}
+{{- if $legacy }}
+  {{- range .Values.releases }}
+    {{- if and (eq .domain "orders") (eq .name "hello-world") (eq (default "http" .profile) "http") }}
+      {{- $pilot = true }}
+    {{- end }}
   {{- end }}
 {{- end }}
-{{- if and (eq .Values.environment "development") .Values.controllerRevision $pilot }}
 {{- range $path := list "observability" "secrets" }}
+{{- $revision := $.Values.controllerRevision }}
+{{- if $.Values.controllers }}
+  {{- $revision = get $.Values.controllers (printf "%sRevision" $path) }}
+{{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: dev-{{ $path }}-bootstrap
+  name: {{ include "fleet.overlay" $ }}-{{ $path }}-bootstrap
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "0"
 spec:
   project: default
   source:
     repoURL: https://github.com/platform-factory/platform-config.git
-    targetRevision: {{ $.Values.controllerRevision | quote }}
-    path: fleet/{{ $path }}
+    targetRevision: {{ $revision | quote }}
     {{- if eq $path "observability" }}
+    path: fleet/observability
     helm:
       valuesObject:
         enabled: true
-        allowHelloWorld: true
+        allowHelloWorld: {{ $pilot }}
         export: {}
-    {{- else }}
+    {{- else if $legacy }}
+    path: fleet/secrets
     directory:
       include: install.yaml
+    {{- else }}
+    path: fleet/secrets/bootstrap
+    helm:
+      valuesObject:
+        environment: {{ $.Values.environment }}
+        domains: {{ $domains | toJson }}
     {{- end }}
   destination:
     server: https://kubernetes.default.svc

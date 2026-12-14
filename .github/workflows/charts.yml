@@ -24,6 +24,13 @@ jobs:
     name: render and refuse
     runs-on: ubuntu-latest
     steps:
+      - name: Verify the public preview repository identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/platform-factory/hello-world --jq .id)" = 1495124721
+      - name: Install offline validation dependencies
+        run: python3 -m pip install 'cel-python==0.5.0' 'PyYAML==6.0.3'
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
@@ -65,18 +72,17 @@ jobs:
         run: |
           helm lint fleet/observability
           HELM=helm python3 fleet/observability/tests/check.py
+          python3 -B -m unittest discover -s fleet/tests -p test_telemetry.py
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/sealed-secrets.tgz" https://github.com/bitnami/sealed-secrets/releases/download/helm-v2.22.0/sealed-secrets-2.22.0.tgz
           HELM=helm python3 fleet/secrets/check.py "$RUNNER_TEMP/sealed-secrets.tgz"
+          SEALING_CHART="$RUNNER_TEMP/sealed-secrets.tgz" python3 -B -m unittest discover -s fleet/tests -p test_controllers.py
 
       - name: Verify the offline container review profiles
         run: python3 -B -m unittest discover -s fleet/containers
 
       - name: Check actual release overlays, admission and promotion
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh api repos/platform-factory/hello-world --jq .id)" = 1495124721
-          unset GH_TOKEN
-          python3 -m pip install 'cel-python==0.5.0' 'PyYAML==6.0.3'
           python3 -B fleet/tests/admission.py
+          python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py
+          python3 -B -m unittest discover -s fleet/enforcement -p test_readiness.py
           python3 -B fleet/tests/selected.py

@@ -2,6 +2,13 @@
 {{- $release := . }}
 {{- $app := printf "%s-%s" .domain .name }}
 {{- $repo := printf "https://github.com/platform-factory/%s" .name }}
+{{- range $.Values.approvedDomains }}
+  {{- range .bindings }}
+    {{- if eq .name $release.name }}
+      {{- $repo = printf "https://github.com/%s" .repository }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 {{- $profile := default "http" .profile }}
 {{- $labels := dict "domain" .domain "environment" $.Values.environment }}
 ---

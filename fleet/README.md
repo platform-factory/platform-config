@@ -25,7 +25,7 @@ Leave `releases` out of the installer. Local Argo CD reads the release list for 
 | staging | [values-staging.yaml](dev/values-staging.yaml) | `k8s/staging` | `-staging-platform` |
 | production | [values-production.yaml](dev/values-production.yaml) | `k8s/prod` | `-prod-platform` |
 
-The installer uses the defaults for development and selects the staging file through `spec.source.helm.valueFiles`. It supplies the three authoritative fields above in `valuesObject`. A domain project replaces the final `platform` suffix with its domain name. For example, `example-staging-platform` pairs with `example-staging-orders`. A mismatched environment, project, release file or individual release fails rendering. The staging file replaces the development list and clears its controller pin. The production example starts with both an empty list and an empty pin. Empty release lists create only the approved namespace baselines.
+The installer uses the defaults for development and selects the staging file through `spec.source.helm.valueFiles`. It supplies the three authoritative fields above in `valuesObject`. A domain project replaces the final `platform` suffix with its domain name. For example, `example-staging-platform` pairs with `example-staging-orders`. A mismatched environment, project, release file or individual release fails rendering. The staging file replaces the development list and clears its controller pin. The production example starts with both an empty list and an empty pin. Controller installation can proceed before any release is selected.
 
 Production is a chart capability only. Management does not currently provision production. A production workload requires a separate owning-team approval and manual Argo CD sync. The chart checks declarations and cannot verify a reviewer’s identity.
 
@@ -111,9 +111,23 @@ This chart does not install a public gateway, service mesh, database or custom t
 
 The [standalone Envoy test](https://github.com/platform-factory/edge-config/tree/main/fleet/private) forwarded authenticated requests to the private Orders service. The [Istio test](mesh/) used a separate namespace and a copy of the Hello World image to check service identity and strict mutual TLS. Neither test enables a public endpoint or adds a mesh to the domain baseline.
 
+## Independent controller pins
+
+For a reviewed environment root, replace the legacy pin with the following shape. Both revision strings must be replaced with reviewed platform-config commits. The root itself must be pinned separately. Existing roots follow main until migrated with the guarded procedure in platform-management/docs/controller-migration.md.
+
+```yaml
+controllerRevision: ""
+controllers:
+  environment: staging
+  observabilityRevision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  secretsRevision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+```
+
+The platform controllers render in wave 0 before dependent applications in wave 1. The nested sealing chart grants access only in its own and approved domain namespaces. Even an empty list permits controller initialization. A reviewed child Application health customization must check revision, sync and readiness. Removal retains existing objects, so retirement includes an explicit inventory and withdrawal of any residual permissions. Protected telemetry is separately configured in [the Collector guide](observability/#protected-telemetry).
+
 ## Optional controllers
 
-The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. After Orders Hello World is healthy, local Argo CD installs both controllers. These are administrative changes. Review the entire pinned revision. Paired NetworkPolicies allow only Hello World pods in Orders to send metrics, logs and traces to the private Collector on TCP 4317 and 4318. The Collector reports diagnostic counts. It has no external exporter in this configuration. The workload still cannot mount Secrets or read them through environment references. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed.
+The development pilot includes separate installation and test guides for [OpenTelemetry](observability/) and [Sealed Secrets](secrets/). The pilot pins the platform controller sources in `controllerRevision`. Once the Orders namespace is ready, the legacy path installs both controllers before workload wave 1. Hello World selection only controls its paired diagnostic network exception. These are administrative changes. Review the entire pinned revision. Paired NetworkPolicies allow only Hello World pods in Orders to send metrics, logs and traces to the private Collector on TCP 4317 and 4318. The Collector reports diagnostic counts. It has no external exporter in this configuration. The workload still cannot mount Secrets or read them through environment references. Setting the revision to an empty string before initial installation omits both controllers. Existing resources are retained when a declaration is removed.
 
 ## Container workloads
 
@@ -131,3 +145,7 @@ The [offline workload review](containers/) checks one rendered bundle against tr
 Batch policies require the approved image, identity, single completion, a bounded deadline, no credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. Removing its release never deletes it automatically.
 
 AppProjects restrict source, destination and resource kinds. The admission policies scope identities to permitted objects in the domain. Workloads sharing a namespace still depend on trusted review of each pinned repository revision and the shared Argo CD controller. These checks do not establish hostile-tenant isolation.
+
+## Enterprise comparison
+
+The [protected fleet reader](enforcement/README.md) provides an isolated comparison, release checks and child admission trial. It has no active signer or hosted enforcement privileges. Keep the pinned preview selections and required chart check during migration. Only the trusted deployment path may choose the installed package, observed evidence and signing keys.

@@ -67,3 +67,28 @@ bash fleet/secrets/smoke.sh "$DEV_CONTEXT"
 - For a replacement of the same cluster, restore the original labeled key Secrets in the controller namespace before starting the controller. Restart it if already running. Verify existing ciphertext with the restored keys. A fresh controller cannot recover old ciphertext on its own. If keys are lost, reissue the underlying credentials and seal them again.
 - Renewal leaves existing credentials unchanged. On suspected compromise, replace the sealing key first, then rotate affected credentials and seal their replacements using the new certificate. Assume prior ciphertext remains exposed to anyone who obtained its key. See the [upstream key guidance](https://github.com/bitnami/sealed-secrets/blob/v0.41.2/README.md#secret-rotation).
 - Automatic pruning is off. Review the live Application when updating the bootstrap manifest. Removing this directory leaves installed resources intact. Preserve keys and inventory every dependent object before removing the controller, CRD or namespace.
+
+## Registered workloads
+
+The enterprise path uses [the environment bootstrap](bootstrap/) independently
+of the legacy development installer. A protected child handoff can include
+`secretNames` only within a verified workload binding and with independent
+controller revisions. Support is limited to `<workload>-app` and
+`<workload>-otlp`, mounted read-only under `/var/run/pf-app` and
+`/var/run/pf-otlp`. The platform owns the second secret and its three TLS files.
+The [reference checks](../containers/secret_refs.py) produce volume and mount
+fragments. Pass the independently verified list to the container reviewer with
+`declarations=names`. Workloads without assignments remain stateless.
+
+The chart checks Deployment, Job, CronJob and controller-created Pod references,
+including scheduled work. Apply admission rules before delivering secrets.
+Wait for the local controller and certificate, then use paired API dry runs
+for each relevant profile. Only allow a rollout after both the exact mounts
+and a refused sibling reference have been observed on the target under the
+expected policy. Confirm the registered service account and signed digest at the
+separate image verifier. No controller writes or tenant credentials are needed
+for the following local Helm and CEL exercise.
+
+```sh
+python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py -v
+```
