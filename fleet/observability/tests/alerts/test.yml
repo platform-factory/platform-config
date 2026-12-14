@@ -1,0 +1,34 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{deployment_environment_name="development",k8s_namespace_name="orders",service_name="hello-world",http_route="/",http_response_status_code="503"}'
+        values: '0+0x6 3+3x5 18+0x8'
+      - series: 'http_server_request_duration_seconds_count{deployment_environment_name="staging",k8s_namespace_name="orders",service_name="hello-world",http_route="/",http_response_status_code="500"}'
+        values: '0+100x22'
+      - series: 'http_server_request_duration_seconds_count{deployment_environment_name="development",k8s_namespace_name="other",service_name="hello-world",http_route="/",http_response_status_code="500"}'
+        values: '0+100x22'
+      - series: 'http_server_request_duration_seconds_count{deployment_environment_name="development",k8s_namespace_name="orders",service_name="hello-world",http_route="/",http_response_status_code="200"}'
+        values: '0+100x22'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: OrdersGreetingErrors
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OrdersGreetingErrors
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: OrdersGreetingErrors
+        exp_alerts:
+          - exp_labels:
+              owner: orders-engineering
+              environment: development
+              namespace: orders
+              service: hello-world
+              severity: warning
+            exp_annotations:
+              summary: Sustained server errors on the Orders greeting in development
+      - eval_time: 20m
+        alertname: OrdersGreetingErrors
+        exp_alerts: []

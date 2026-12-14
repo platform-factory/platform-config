@@ -1,0 +1,24 @@
+# Disposable Docker test only. All destinations point to the synthetic receiver.
+route:
+  receiver: unmatched
+  group_by: [alertname, environment, namespace, owner, service]
+  group_wait: 1s
+  group_interval: 1s
+  repeat_interval: 1h
+  routes:
+    - receiver: orders-engineering
+      matchers:
+        - 'alertname="OrdersGreetingErrors"'
+        - 'owner="orders-engineering"'
+        - 'environment="development"'
+        - 'namespace="orders"'
+        - 'service="hello-world"'
+receivers:
+  - name: unmatched
+    webhook_configs:
+      - url: http://probe:8080/unmatched
+        send_resolved: true
+  - name: orders-engineering
+    webhook_configs:
+      - url: http://probe:8080/orders
+        send_resolved: true
