@@ -8,9 +8,7 @@
 # platform's facts; the real tenant files render; and svc-hello's database
 # renders what is live.
 #
-# Advisory: this repo's ruleset requires a pull request but no passing check
-# (read 2026-11-28; edge-config and svc-hello do require theirs), so a red
-# result shows a mistake; it does not block a merge.
+# Required for main by the repository ruleset.
 name: charts
 
 on:
@@ -26,12 +24,16 @@ jobs:
     name: render and refuse
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       # The real tenant files and retired list. The systems repo is public, so
       # no token is needed.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          persist-credentials: false
           repository: platform-factory/systems
           ref: main
           path: systems-repo
@@ -68,3 +70,13 @@ jobs:
 
       - name: Verify the offline container review profiles
         run: python3 -B -m unittest discover -s fleet/containers
+
+      - name: Check actual release overlays, admission and promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/platform-factory/hello-world --jq .id)" = 1495124721
+          unset GH_TOKEN
+          python3 -m pip install 'cel-python==0.5.0' 'PyYAML==6.0.3'
+          python3 -B fleet/tests/admission.py
+          python3 -B fleet/tests/selected.py

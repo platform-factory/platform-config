@@ -367,7 +367,7 @@ policies and Gateways are the ones the ADRs describe. Several checks first
 prove they can fail, on a copy with one thing broken. The script renders with
 `helm template`, and it fails if Helm is not 3.19.x.
 
-The check is advisory: see [What is not enforced](#what-is-not-built-or-not-enforced).
+The main branch requires the GitHub Actions job **render and refuse**. It also checks the selected Hello World overlays against the admission policies. For a staging promotion, update [the development source](fleet/tests/staging-source.txt) to a full commit from this repository that selected the same image. The source is frozen so later development releases can move independently.
 
 ### Run it offline
 
@@ -512,14 +512,11 @@ it was read from the reference project on 2026-09-22.
 
 ## What is not built or not enforced
 
-- **This repo requires no approval and no passing check.** Its ruleset for
-  `main` requires a pull request with zero approvals and blocks force pushes
-  and deletion; it requires no status check and no code-owner review (read
-  from GitHub on 2026-11-28). `.github/CODEOWNERS` names
-  `@platform-factory/platform`, and nothing requires that team's review. So
-  the Kyverno policies, the tenant AppProject's deny list and the folder-to-exposure
-  mapping in `apps/edge-routes.yaml` can all change with no security review.
-  A red chart check shows a mistake; it does not block a merge.
+- **Independent approval remains pending.** As of 13 December 2026, the main
+  ruleset requires an up-to-date PR, the chart check and resolved conversations.
+  The platform team owns the files. A sole maintainer can still merge a green PR
+  and can change its checks. Require a separate owner on the final revision when
+  a second reviewer is available.
 - **One Google identity for every namespace.** Config Connector runs in
   cluster mode; namespaced mode, one identity per tenant namespace, is
   deferred (`config-connector/configconnector.yaml:3-6`, ADR-0017 §1).
