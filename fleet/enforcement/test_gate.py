@@ -120,7 +120,13 @@ class Boundaries(unittest.TestCase):
                     }
                 ],
             )
+            if parent == "ReplicaSet":
+                pod["metadata"]["labels"]["pod-template-hash"] = "12345"
             self.assertTrue(submit(*args, pod, actor))
+            for field in ("labels", "annotations"):
+                changed = deepcopy(pod)
+                changed["metadata"].setdefault(field, {})["unreviewed"] = "bad"
+                self.assertFalse(submit(*args, changed, actor))
             self.assertFalse(submit(*args, pod, "contributor"))
             pod["spec"]["containers"][0]["image"] = "other.invalid/test"
             self.assertFalse(submit(*args, pod, actor))
@@ -160,6 +166,35 @@ class Boundaries(unittest.TestCase):
         controller = "system:serviceaccount:kube-system:cronjob-controller"
         self.assertTrue(submit(*args, job, controller))
         self.assertFalse(submit(*args, job, "developer"))
+        defaulted = deepcopy(job)
+        uid = "job-uid"
+        labels = {
+            prefix + k: v
+            for k, v in (("controller-uid", uid), ("job-name", job["metadata"]["name"]))
+            for prefix in ("", "batch.kubernetes.io/")
+        }
+        defaulted["spec"]["template"]["metadata"]["labels"].update(labels)
+        defaulted["metadata"].update(
+            uid=uid, labels=dict(defaulted["spec"]["template"]["metadata"]["labels"])
+        )
+        defaulted["spec"].update(
+            completions=1,
+            parallelism=1,
+            suspend=False,
+            selector={"matchLabels": {"batch.kubernetes.io/controller-uid": uid}},
+        )
+        self.assertTrue(submit(*args, defaulted, controller))
+        for changes in (
+            {"selector": {"matchLabels": {}}},
+            {"parallelism": 2},
+            {"completions": True},
+            {"manualSelector": True},
+        ):
+            altered = deepcopy(defaulted)
+            altered["spec"].update(changes)
+            self.assertFalse(submit(*args, altered, controller))
+        defaulted["metadata"]["uid"] = "another"
+        self.assertFalse(submit(*args, defaulted, controller))
         self.assertFalse(
             submit(dict(args[0], build=None), args[1], args[2], job, controller)
         )
@@ -190,8 +225,20 @@ class Boundaries(unittest.TestCase):
             "spec": deepcopy(doc["spec"]),
         }
         rs["spec"]["template"]["metadata"]["labels"]["pod-template-hash"] = "abc123"
+        labels = rs["spec"]["template"]["metadata"]["labels"]
+        rs["metadata"]["labels"] = dict(labels)
+        rs["spec"]["selector"]["matchLabels"] = dict(labels)
         actor = "system:serviceaccount:kube-system:deployment-controller"
         self.assertTrue(submit(*args, rs, actor))
         self.assertFalse(submit(*args, rs, "developer"))
+        for spec in (
+            {"selector": {"matchLabels": {}}},
+            {"replicas": -1},
+            {"replicas": True},
+            {"extra": True},
+        ):
+            changed = deepcopy(rs)
+            changed["spec"].update(spec)
+            self.assertFalse(submit(*args, changed, actor))
         rs["spec"]["replicas"] = 99
         self.assertFalse(submit(*args, rs, actor))

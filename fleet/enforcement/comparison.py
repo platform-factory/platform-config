@@ -4,6 +4,7 @@ Install this code from a protected base checkout. Never import a PR working tree
 """
 
 import re
+from copy import deepcopy
 
 from evaluator.decision import evaluate, target_id
 from evaluator.records import digest, validate
@@ -24,9 +25,36 @@ def registration(binding):
     }
 
 
+def pod_access(docs):
+    """Conservatively compare Pod identities, credentials, privileges and networking."""
+    access, exposure = [], []
+    for doc in docs:
+        kind = doc["kind"]
+        if kind not in {"Deployment", "Job", "CronJob", "Pod"}:
+            continue
+        if kind == "Pod":
+            template = doc
+        else:
+            spec = doc["spec"]
+            if kind == "CronJob":
+                spec = spec["jobTemplate"]["spec"]
+            template = spec["template"]
+        pod = deepcopy(template["spec"])
+        identity = [kind, doc["metadata"]["namespace"], doc["metadata"]["name"]]
+        ports = []
+        for container in pod["containers"]:
+            # The reviewed application image and resource sizing may change routinely.
+            container.pop("image", None)
+            container.pop("resources", None)
+            ports.extend(container.get("ports", []))
+        access.append(digest([identity, template.get("metadata"), pod]))
+        exposure.append(digest([identity, pod.get("hostNetwork", False), ports]))
+    return sorted(access), sorted(exposure)
+
+
 def classify(paths, before, after):
     """Conservative classification from a protected diff and both rendered object sets."""
-    if paths is None or before is None or after is None:
+    if not all(isinstance(value, list) for value in (paths, before, after)):
         return None
     risks = set()
     for path in paths:
@@ -55,6 +83,13 @@ def classify(paths, before, after):
 
     if admin_sources(before) != admin_sources(after):
         risks.add("privilegedAccessExpanded")
+    old_access, old_network = pod_access(before)
+    new_access, new_network = pod_access(after)
+    if old_access != new_access:
+        risks.add("privilegedAccessExpanded")
+    if old_network != new_network:
+        risks.add("publicExposureIncreased")
+    recognized = {"Application", "Deployment", "Job", "CronJob", "Pod"}
     for kinds, risk in [
         (
             {"Gateway", "HTTPRoute", "Ingress", "Service", "NetworkPolicy"},
@@ -65,6 +100,10 @@ def classify(paths, before, after):
                 "Role",
                 "RoleBinding",
                 "ServiceAccount",
+                "Namespace",
+                "ResourceQuota",
+                "Secret",
+                "SealedSecret",
                 "ClusterRole",
                 "ClusterRoleBinding",
                 "AppProject",
@@ -74,8 +113,12 @@ def classify(paths, before, after):
             "privilegedAccessExpanded",
         ),
     ]:
+        recognized.update(kinds)
         if resources(before, kinds) != resources(after, kinds):
             risks.add(risk)
+    unknown = {doc["kind"] for doc in before + after} - recognized
+    if resources(before, unknown) != resources(after, unknown):
+        return None
     return sorted(risks)
 
 
@@ -97,7 +140,10 @@ def normalize(selection, child, manifests, *, change, source, environment, repos
         spec["destination"]
         != {"namespace": domain, "server": "https://kubernetes.default.svc"}
         or spec["project"] != domain + "-" + name
+        or meta["namespace"] != "argocd"
+        or app["apiVersion"] != "argoproj.io/v1alpha1"
         or "sources" in spec
+        or set(src) != {"repoURL", "targetRevision", "path"}
         or src["repoURL"].removesuffix(".git") != "https://github.com/" + repository
         or src["targetRevision"] != selection["revision"]
         or src["path"] != "k8s/" + overlay
@@ -122,8 +168,16 @@ def normalize(selection, child, manifests, *, change, source, environment, repos
     if controller["kind"] == "CronJob":
         pod = pod["jobTemplate"]["spec"]
     (container,) = pod["template"]["spec"]["containers"]
+    versions = {
+        "Deployment": "apps/v1",
+        "Job": "batch/v1",
+        "CronJob": "batch/v1",
+        "Service": "v1",
+    }
     if container["image"] != selection["image"] or any(
-        x["metadata"]["name"] != name or x["metadata"]["namespace"] != domain
+        x["metadata"]["name"] != name
+        or x["metadata"]["namespace"] != domain
+        or x["apiVersion"] != versions[x["kind"]]
         for x in manifests
     ):
         raise ValueError("Overlay mismatch")

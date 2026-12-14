@@ -3,13 +3,28 @@
 import re
 
 
+def reserved(namespace):
+    return namespace.startswith(
+        ("platform-", "kube-", "gke-", "cnrm-", "istio-", "kgateway-")
+    ) or namespace in {
+        "argocd",
+        "environments",
+        "observability",
+        "default",
+        "monitoring",
+        "cert-manager",
+        "edge",
+        "gateways",
+        "configconnector-operator-system",
+        "kyverno",
+    }
+
+
 def references(namespace, workload, declarations):
     if (
         not re.fullmatch("[a-z][a-z0-9-]{0,39}", namespace)
         or not re.fullmatch("[a-z][a-z0-9-]{0,39}", workload)
-        or namespace.startswith(("platform-", "kube-", "gke-", "cnrm-"))
-        or namespace
-        in {"argocd", "environments", "observability", "default", "monitoring"}
+        or reserved(namespace)
         or not isinstance(declarations, (list, tuple))
         or len(set(declarations)) != len(declarations)
         or not set(declarations) <= {workload + "-app", workload + "-otlp"}
@@ -52,3 +67,10 @@ def check_pod(pod, namespace, workload, declarations=()):
         or any("valueFrom" in row for row in container.get("env", []))
     ):
         raise ValueError("unexpected secret source or mount")
+    if (namespace, workload) == ("orders", "hello-world"):
+        protected = workload + "-otlp" in declarations
+        mode = "mtls" if protected else "enabled"
+        if (protected or "env" in container) and container.get("env") != [
+            {"name": "PF_TELEMETRY", "value": mode}
+        ]:
+            raise ValueError("Hello World telemetry must match its approved credential")

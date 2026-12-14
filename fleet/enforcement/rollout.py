@@ -1,9 +1,10 @@
 """Review-only progressive rollout. No provider adapter, branch mutation or Argo write."""
 
 from copy import deepcopy
+import re
 
 from evaluator.records import digest, instant
-from release.approval import checked, recent
+from release.approval import checked, distinct_keys, recent
 from release.snapshot import public
 
 from gate import admit, authorize, require
@@ -47,11 +48,42 @@ def inspect_receipt(
     recent({"at": item["sampledAt"]}, at, 120)
 
 
+def selection(request):
+    """The same authenticated workload and build must have completed development."""
+    return {
+        field: request[field]
+        for field in (
+            "domain",
+            "workload",
+            "profile",
+            "repository",
+            "repositoryId",
+            "image",
+            "source",
+            "digest",
+        )
+    }
+
+
 def eligible(state, environment, inputs, attestation, reader_key, *, at, issuers):
     """Require fresh readback from an independent integration on a closed test installation."""
     require(environment in ("development", "staging") and state["mode"] == "trial")
+    require(
+        set(state["children"]) == {"development", "staging"}
+        and all(
+            re.fullmatch("[a-f0-9]{40}", row.get("chartPin", ""))
+            for row in state["children"].values()
+        )
+    )
+    require(state["children"][environment]["phase"] == "comparison")
+    development = state["children"]["development"]
     if environment == "staging":
-        require(state["children"]["development"].get("phase") == "observed")
+        require(
+            development.get("phase") == "observed"
+            and development.get("receipt")
+            and development.get("reader") == reader_key
+            and instant(development["observedAt"]) <= instant(at)
+        )
     observation = checked(attestation, public(reader_key), "readiness")
     recent(observation, at, 120)
     require(
@@ -68,16 +100,34 @@ def eligible(state, environment, inputs, attestation, reader_key, *, at, issuers
         set(issuers) == REQUIRED
         and all(type(n) is int and n > 0 for n in issuers.values())
     )
-    require(observation["checks"] == issuers)
+    require(digest(observation["checks"]) == digest(issuers))
     require(
         observation["acknowledgement"]
         and observation["fallback"]
         and observation["auditReceipt"]
     )
     require(set(inputs) == {"current", "rollback"})
+    require(observation["inputs"] == digest(inputs))
+    chart = state["children"][environment]["chartPin"]
+    require(observation["chartPin"] == chart)
     results = {}
     for role, (packet, trust) in inputs.items():
         require(trust["test"] is True)
+        distinct_keys(
+            [
+                public(reader_key),
+                public(trust["readerKey"]),
+                public(trust["buildKey"]),
+                public(trust["packageKey"]),
+                *map(public, trust["directory"].values()),
+                *([public(trust["scannerKey"])] if "scannerKey" in trust else []),
+            ]
+        )
+        require(trust["packagePin"] == inputs["current"][1]["packagePin"])
+        require(
+            packet["observation"]["body"]["child"]
+            == {"chartPin": chart, "environment": environment}
+        )
         result = authorize(packet, trust, at)
         require(result["decision"] == "allow")
         request = result["request"]
@@ -121,6 +171,8 @@ def eligible(state, environment, inputs, attestation, reader_key, *, at, issuers
         and current["digest"] != rollback["digest"]
         and current["overlay"] != rollback["overlay"]
     )
+    if environment == "staging":
+        require(development["selection"] == selection(current))
     obj = inputs["current"][0]["observation"]["body"]["manifests"][0]
     inspect_receipt(
         observation["probe"],
@@ -152,6 +204,10 @@ def activate(state, environment, inputs, attestation, reader_key, *, at, issuers
         "policyDigest": results["current"]["policyDigest"],
         "revision": results["current"]["request"]["change"],
         "review": digest(attestation),
+        "reader": reader_key,
+        "chartPin": state["children"][environment]["chartPin"],
+        "selection": selection(results["current"]["request"]),
+        "packagePin": inputs["current"][1]["packagePin"],
         "targets": {role: r["target"] for role, r in results.items()},
         "subjects": {role: r["request"]["digest"] for role, r in results.items()},
     }
@@ -162,7 +218,7 @@ def observe(state, environment, receipt, reader_key, *, at):
     """Staging depends on acknowledged release, refusal, replacement and rollback evidence."""
     require(state["mode"] == "trial" and environment in ("development", "staging"))
     row = state["children"][environment]
-    require(row["phase"] == "verifying")
+    require(row["phase"] == "verifying" and row["reader"] == reader_key)
     body = checked(receipt, public(reader_key), "rollout-observation")
     recent(body, at, 120)
     require(
@@ -178,5 +234,7 @@ def observe(state, environment, receipt, reader_key, *, at):
     )
     require(body["denied"] == "signature_required" and body["healthy"] is True)
     updated = deepcopy(state)
-    updated["children"][environment].update(phase="observed", receipt=digest(receipt))
+    updated["children"][environment].update(
+        phase="observed", receipt=digest(receipt), observedAt=body["at"]
+    )
     return updated

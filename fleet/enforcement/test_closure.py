@@ -1,7 +1,8 @@
+import gzip
 import json
 import sys
 import unittest
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -17,12 +18,44 @@ sys.path[:0] = [
         HERE.parent / "containers",
     )
 ]
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from evaluator.records import digest
 from tests.test_approval import signed
+from trusted_build.remediate import verified_outcome
 
 from closure import assess, subject
-from trials import recorded, trial
+from trials import recorded, trial, with_rescan
 
 DATA = ROOT / "evidence/build"
+
+
+def bind_test_receipt(job, pair, root):
+    """Join the historical reproduction to the matching, separately scanned B04 image.
+
+    This tests the old digest with the B04 test receipt. It makes no claim that
+    the December 13 repair worker itself produced a fresh scan.
+    """
+    receipt = pair["envelope"]
+    job.update(
+        verified_outcome(
+            job,
+            {
+                "source": job["source"],
+                "testedSource": receipt["record"]["source"],
+                "replacement": job["replacement"],
+                "tested": True,
+                "artifact": job["artifact"],
+                "receipt": receipt,
+                "scan": gzip.decompress((root / "findings.json.gz").read_bytes()),
+                "inventory": gzip.decompress(
+                    (root / "image.spdx.json.gz").read_bytes()
+                ),
+            },
+            Ed25519PublicKey.from_public_bytes(b64decode(pair["publicKey"])),
+            receipt["record"],
+            test=True,
+        )
+    )
 
 
 def inputs(environment="development", observed=None, approval=True, index_row=0):
@@ -40,6 +73,7 @@ def inputs(environment="development", observed=None, approval=True, index_row=0)
     if not approval:
         packet["reviews"] = []
     root = DATA / "B04" / name / "current"
+    bind_test_receipt(job, pair, root)
     index, manifest = [(root / f).read_bytes() for f in ("index.json", "manifest.json")]
     image = pair["expected"]["image"] + "@" + pair["expected"]["digest"]
     observation = observed or dict(
@@ -65,26 +99,124 @@ def inputs(environment="development", observed=None, approval=True, index_row=0)
         target=target["target"],
         desired=1,
     )
-    kwargs = dict(
-        job=job,
-        affected=target,
-        due="2026-12-12T00:00:00Z",
-        exception="synthetic-expired",
-        packet=packet,
-        trust=trust,
-        at=at,
-        observer_key=b64encode(key.public_key().public_bytes_raw()).decode(),
-        runtime=runtime,
-        index=index,
-        manifest=manifest,
-    )
+    kwargs = {
+        "job": job,
+        "affected": target,
+        "due": "2026-12-12T00:00:00Z",
+        "exception": "synthetic-expired",
+        "packet": packet,
+        "trust": trust,
+        "at": at,
+        "observer_key": b64encode(key.public_key().public_bytes_raw()).decode(),
+        "runtime": runtime,
+        "index": index,
+        "manifest": manifest,
+    }
     return key, kwargs
 
 
 class ClosureTest(unittest.TestCase):
+    def test_current_rescan_must_match_the_running_observation(self):
+        observer, args = inputs()
+        scanner = Ed25519PrivateKey.generate()
+        pairs, bindings = recorded()
+        updated = digest("new scan of same release")
+
+        def reader(data):
+            data["evidence"]["scan"].update(scanDigest=updated)
+
+        packet, trust, _ = trial(
+            environment="development",
+            pair=pairs["hello-world"]["current"],
+            binding=bindings[0],
+            controls=reader,
+        )
+        args["packet"], args["trust"] = with_rescan(packet, trust, scanner)
+        self.assertEqual(assess(**args, emit=lambda _: None)["status"], "drift")
+        body = args["runtime"]["body"]
+        body["replicas"][0]["scanDigest"] = updated
+        args["runtime"] = signed(observer, **body)
+        result = assess(**args, emit=lambda _: None)
+        self.assertEqual(result["status"], "verified")
+        self.assertNotEqual(result["scanDigest"], args["job"]["scanDigest"])
+        args["packet"], args["trust"] = with_rescan(packet, trust, observer)
+        with self.assertRaises(ValueError):
+            assess(**args, emit=lambda _: None)
+
+    def test_repair_receipt_and_corrected_checkout_are_required(self):
+        for key in (
+            "testedSource",
+            "inventoryDigest",
+            "scanDigest",
+            "receiptDigest",
+            "id",
+        ):
+            _, args = inputs()
+            args["job"][key] = "invalid"
+            result = assess(**args, emit=lambda _: None)
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["reasons"], ["repair_mismatch"])
+
+    def test_major_and_dependency_proposals_need_independent_approval(self):
+        pairs, _ = recorded()
+        for kind in ("dependency", "platform"):
+            _, args = inputs()
+            job = args["job"]
+            job.update(kind=kind, status="proposal", requiresReview=True)
+            if kind == "dependency":
+                # Synthetic earlier package with a real, scanned corrected B04 version.
+                job.update(
+                    source="a" * 40,
+                    affected="pkg:nuget/System.Diagnostics.DiagnosticSource@10.0.0",
+                    replacement="11.0.0",
+                )
+            job["id"] = digest(
+                {
+                    k: job[k]
+                    for k in (
+                        "repository",
+                        "repositoryId",
+                        "source",
+                        "owner",
+                        "kind",
+                        "affected",
+                        "replacement",
+                        "requiresReview",
+                    )
+                }
+            )
+            bind_test_receipt(
+                job, pairs["hello-world"]["current"], DATA / "B04/hello-world/current"
+            )
+            reviews = args["packet"]["reviews"]
+            args["packet"]["reviews"] = []
+            self.assertEqual(
+                assess(**args, emit=lambda _: None)["status"], "awaiting_review"
+            )
+            args["packet"]["reviews"] = reviews
+            result = assess(**args, emit=lambda _: None)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(result["repairReviews"], [digest(reviews[0])])
+            job["status"] = "tested"
+            self.assertEqual(assess(**args, emit=lambda _: None)["status"], "blocked")
+
+    def test_observer_and_replica_identity(self):
+        key, args = inputs()
+        original = args["runtime"]["body"]
+        for patch in (
+            {"desired": True},
+            {"desired": 2},
+            {"desired": 2, "replicas": original["replicas"] * 2},
+        ):
+            args["runtime"] = signed(key, **(original | patch))
+            self.assertEqual(assess(**args, emit=lambda _: None)["status"], "drift")
+        args["observer_key"] = args["trust"]["buildKey"]
+        with self.assertRaises(ValueError):
+            assess(**args, emit=lambda _: None)
+
     def test_incomplete_or_failed_never_closes(self):
         events = []
-        key, args = inputs()
+        _key, args = inputs()
         self.assertEqual(assess(**args, emit=events.append)["status"], "verified")
         args["runtime"] = None
         self.assertEqual(
@@ -127,7 +259,7 @@ def replay():
     events = []
     samples = json.loads((DATA / "B04-kind.json").read_text())
     for row in samples:
-        key, args = inputs(
+        _key, args = inputs(
             observed=row,
             index_row=int(row["target"].startswith("development/returns/")),
         )

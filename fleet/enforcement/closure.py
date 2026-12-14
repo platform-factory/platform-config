@@ -21,11 +21,11 @@ def runtime_matches(observation, request, index, manifest):
         return False
     image = request["image"] + "@" + expected
     runtime = observation["runtimeImageId"].split("@")[-1]
-    if runtime != expected:
-        if runtime != subject(index) or [
-            m["digest"] for m in loads(index)["manifests"]
-        ] != [expected]:
-            return False
+    if runtime != expected and (
+        runtime != subject(index)
+        or [m["digest"] for m in loads(index)["manifests"]] != [expected]
+    ):
+        return False
     return (
         observation["ready"] is True
         and bool(observation["podUid"])
@@ -83,35 +83,54 @@ def assess(
             )
         return result
 
-    if job["status"] != "tested":
+    if job["status"] not in ("tested", "proposal"):
         return outcome("failed" if job["status"] == "failed" else "awaiting_repair")
-    result = deploy(packet, trust, at, emit)
+    result = deploy(packet, trust, at, emit, repair=job)
     if result["decision"] != "allow":
+        if result["reasons"] == ["repair_review_required"]:
+            return outcome("awaiting_review", reasons=result["reasons"])
         return outcome("blocked", reasons=result["reasons"])
     request = result["request"]
     require(
         scope == "/".join(request[k] for k in ("environment", "domain", "workload"))
-        and result["ownerGroup"] == job["owner"]
-        and request["repositoryId"] == job["repositoryId"]
-        and request["repository"] == job["repository"]
-        and (job["kind"] != "platform" or request["source"] == job["source"])
-        and request["digest"] == job["artifact"] != affected["priorDigest"]
+        and request["digest"] != affected["priorDigest"]
     )
     refs = {
         "evaluationId": result["evaluationId"],
         "digest": request["digest"],
         "policyDigest": result["policyDigest"],
     }
+    if job["requiresReview"]:
+        refs["repairReviews"] = [
+            digest(row)
+            for row in packet["reviews"]
+            if row["body"]["group"] == job["owner"]
+        ]
     scan = packet["observation"]["body"]["evidence"]["scan"]
     if any(f["id"] == affected["finding"] for f in scan["findings"]):
         return outcome("finding_open", **refs)
     if runtime is None:
         return outcome("awaiting_rollout", **refs)
-    body = checked(runtime, public(observer_key), "runtime-observation")
+    observer = public(observer_key)
+    require(
+        observer.public_bytes_raw()
+        not in {
+            public(key).public_bytes_raw()
+            for key in (
+                trust["buildKey"],
+                trust["readerKey"],
+                trust["packageKey"],
+                *([trust["scannerKey"]] if "scannerKey" in trust else []),
+                *trust["directory"].values(),
+            )
+        }
+    )
+    body = checked(runtime, observer, "runtime-observation")
     recent(body, at, 300)
     observations = body["replicas"]
     if (
         body["target"] != scope
+        or type(body["desired"]) is not int
         or body["desired"] != len(observations)
         or not observations
         or len({o["podUid"] for o in observations}) != len(observations)

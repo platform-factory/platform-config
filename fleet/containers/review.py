@@ -5,7 +5,7 @@ import re
 import sys
 
 import yaml
-from secret_refs import check_pod
+from secret_refs import check_pod, reserved
 
 LABEL = "app.kubernetes.io/name"
 KINDS = {
@@ -117,8 +117,7 @@ def pod_template(template, name, image, kind, namespace, declarations):
     check_pod(pod, namespace, name, declarations)
     if "env" in c:
         require(
-            (namespace, name, kind) == ("orders", "hello-world", "http")
-            and c["env"] == [{"name": "PF_TELEMETRY", "value": "enabled"}],
+            (namespace, name, kind) == ("orders", "hello-world", "http"),
             "Only the Hello World telemetry switch is supported",
         )
     require(c["image"] == image, "Image differs from approved digest")
@@ -189,25 +188,7 @@ def review(data, kind, namespace, name, image, *, declarations=()):
             len(slug) <= 40 and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", slug),
             "Invalid approved name or namespace",
         )
-    require(
-        namespace
-        not in (
-            "default",
-            "argocd",
-            "observability",
-            "environments",
-            "monitoring",
-            "cert-manager",
-            "edge",
-            "gateways",
-            "configconnector-operator-system",
-            "kyverno",
-        )
-        and not namespace.startswith(
-            ("kube-", "gke-", "cnrm-", "istio-", "kgateway-", "platform-")
-        ),
-        "Reserved namespace",
-    )
+    require(not reserved(namespace), "Reserved namespace")
     require(
         re.fullmatch(
             r"[a-z0-9][a-z0-9.-]+(?:/[a-z0-9][a-z0-9._-]*)+/"

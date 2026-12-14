@@ -29,8 +29,22 @@ def exercise(env, state, key):
     pairs, bindings = recorded()
     at = max(item["scan"]["at"] for item in pairs["hello-world"].values())
     inputs = {}
+    signer = Ed25519PrivateKey.generate()
+    chart = state["children"][env]["chartPin"]
+
+    def bind_revision(args):
+        args["request"]["change"] = ("5" if env == "development" else "6") * 40
+
     for role, item in pairs["hello-world"].items():
-        packet, trust, _ = trial(environment=env, at=at, binding=bindings[0], pair=item)
+        packet, trust, _ = trial(
+            environment=env,
+            at=at,
+            binding=bindings[0],
+            pair=item,
+            controls=bind_revision,
+            package_key=signer,
+            child={"environment": env, "chartPin": chart},
+        )
         inputs[role] = packet, trust
     current = inputs["current"][0]["observation"]["body"]
     revision = current["request"]["change"]
@@ -53,6 +67,8 @@ def exercise(env, state, key):
         environment=env,
         at=at,
         prior=digest(state),
+        chartPin=chart,
+        inputs=digest(inputs),
         differences=[],
         checks=ISSUERS,
         bypasses=[],
@@ -77,15 +93,15 @@ def exercise(env, state, key):
     }
 
 
-def rehearsal():
+def rehearsal(*, development_only=False, key=None):
     state = {
         "mode": "trial",
         "children": {
-            "development": {"phase": "comparison"},
-            "staging": {"phase": "comparison"},
+            "development": {"phase": "comparison", "chartPin": "a" * 40},
+            "staging": {"phase": "comparison", "chartPin": "b" * 40},
         },
     }
-    key = Ed25519PrivateKey.generate()
+    key = key or Ed25519PrivateKey.generate()
     for env in ("development", "staging"):
         args = exercise(env, state, key)
         plan = activate(**args)
@@ -106,6 +122,8 @@ def rehearsal():
             denied="signature_required",
         )
         state = observe(plan, env, receipt, args["reader_key"], at=args["at"])
+        if development_only:
+            break
     return state
 
 
@@ -115,18 +133,79 @@ class Rollout(unittest.TestCase):
             all(row["phase"] == "observed" for row in rehearsal()["children"].values())
         )
 
+    def test_staging_lineage_and_trust_continuity(self):
+        key = Ed25519PrivateKey.generate()
+        state = rehearsal(development_only=True, key=key)
+        self.assertEqual(
+            state["children"]["staging"], {"phase": "comparison", "chartPin": "b" * 40}
+        )
+        args = exercise("staging", state, key)
+        plan = activate(**args)
+        self.assertNotEqual(
+            plan["children"]["development"]["chartPin"],
+            plan["children"]["staging"]["chartPin"],
+        )
+        other = Ed25519PrivateKey.generate()
+        row = plan["children"]["staging"]
+        receipt = signed(
+            other,
+            purpose="rollout-observation",
+            at=args["at"],
+            environment="staging",
+            state=digest(plan),
+            acknowledgement="ack",
+            auditReceipt="receipt",
+            healthy=True,
+            running=[row["subjects"][r] for r in ("current", "current", "rollback")],
+            denied="signature_required",
+        )
+        with self.assertRaises(ValueError):
+            observe(
+                plan,
+                "staging",
+                receipt,
+                b64encode(other.public_key().public_bytes_raw()).decode(),
+                at=args["at"],
+            )
+        replacement = exercise("staging", state, key)
+        with self.assertRaises(ValueError):
+            activate(**(args | {"inputs": replacement["inputs"]}))
+        for field in ("source", "domain", "digest"):
+            damaged = deepcopy(state)
+            damaged["children"]["development"]["selection"][field] = "unrelated"
+            with self.assertRaises(ValueError):
+                activate(**exercise("staging", damaged, key))
+        with self.assertRaises(ValueError):
+            activate(**exercise("staging", state, other))
+        with self.assertRaises(ValueError):
+            activate(**exercise("development", state, key))
+
     def test_closed_on_unsigned_stale_or_missing_receipts(self):
         state = {
             "mode": "trial",
             "children": {
-                "development": {"phase": "comparison"},
-                "staging": {"phase": "comparison"},
+                "development": {"phase": "comparison", "chartPin": "a" * 40},
+                "staging": {"phase": "comparison", "chartPin": "b" * 40},
             },
         }
         key = Ed25519PrivateKey.generate()
         with self.assertRaises(ValueError):
             activate(**exercise("staging", state, key))
+        for child in state["children"]:
+            changed = deepcopy(state)
+            changed["children"][child]["chartPin"] = "main"
+            with self.assertRaises(ValueError):
+                activate(**exercise("development", changed, key))
         args = exercise("development", state, key)
+        issuers = dict(ISSUERS, **{"trusted release policy": 1})
+        altered = dict(
+            args["attestation"]["body"],
+            checks=dict(issuers, **{"trusted release policy": True}),
+        )
+        with self.assertRaises(ValueError):
+            activate(
+                **(args | {"issuers": issuers, "attestation": signed(key, **altered)})
+            )
         for change in (
             {"merged": "a" * 40},
             {"checks": {"render and refuse": 15368}},

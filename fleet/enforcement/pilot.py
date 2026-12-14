@@ -1,5 +1,6 @@
 """Reproduce the fixed v0.2.0 comparison offline, including the original staging input."""
 
+import hashlib
 import io
 import json
 import os
@@ -16,10 +17,9 @@ HERE = Path(__file__).resolve().parent
 BASE = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(BASE / "platform-policies"), str(HERE.parent / "tests")]
 from check import placement
+from comparison import compare, normalize, unknown
 from evaluator.records import digest, loads
 from release.package import verify
-
-from comparison import compare, normalize, unknown
 
 SOURCES = {
     "development": "cca56b3e26d0f76562ea1cf1ebdcf27ccfd9991f",
@@ -53,15 +53,22 @@ def run():
         consumer="comparison/v1",
         test=True,
     )
-    release = loads(
-        (BASE.parent / "review/release-v0.2.0/assets/manifest.json").read_bytes()
-    )
+    baseline = BASE.parent / "review/release-v0.2.0/assets"
+    manifest = (baseline / "manifest.json").read_bytes()
+    if (baseline / "SHA256SUMS").read_text().split() != [
+        hashlib.sha256(manifest).hexdigest(),
+        "manifest.json",
+    ]:
+        raise ValueError("Historical release checksum mismatch")
+    release = loads(manifest)
     revision = release["repositories"]["platform-config"]
+    candidate = release["unpromoted_build"]
     if (
-        revision
-        != loads((BASE / "evidence/upstream.json").read_bytes())["platform-config"]
+        not release["repositories"].items()
+        <= loads((BASE / "evidence/upstream.json").read_bytes()).items()
+        or candidate["source"] != release["repositories"]["hello-world"]
     ):
-        raise ValueError("Select the reviewed v0.2.0 chart")
+        raise ValueError("Select the reviewed v0.2.0 baseline")
     frozen = (
         git("platform-config", "show", revision + ":fleet/tests/staging-source.txt")
         .decode()
@@ -148,10 +155,23 @@ def run():
                 AT,
                 risks=None,
             )
-            reports.append({"current": "selected", "proposed": proposed})
-    candidate = release["unpromoted_build"]
-    if any(x["proposed"]["request"]["digest"] == candidate["digest"] for x in reports):
-        raise ValueError("Candidate unexpectedly selected")
+            # Reject cross-subject use before trusting any signature or scan.
+            # The historical record contains no authenticated current proof.
+            if request["digest"] == candidate["digest"]:
+                raise ValueError("Candidate unexpectedly selected")
+            reports.append(
+                {
+                    "current": "selected",
+                    "proposed": proposed,
+                    "candidateEvidence": {
+                        "decision": "deny",
+                        "reasons": ["subject_mismatch"],
+                        "selectedDigest": request["digest"],
+                        "candidateDigest": candidate["digest"],
+                        "target": proposed["target"],
+                    },
+                }
+            )
     return {
         "mode": "report-only",
         "package": pin,

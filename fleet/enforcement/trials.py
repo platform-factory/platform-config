@@ -25,6 +25,8 @@ def trial(
     policy_changes=None,
     controls=None,
     build_overrides=None,
+    package_key=None,
+    child=None,
 ):
     name = binding["name"] if binding else "hello-world"
     domain = binding["domain"] if binding else "orders"
@@ -61,6 +63,9 @@ def trial(
         ]
     else:
         override = {"image": "ghcr.io/platform-factory/" + name, "digest": r["digest"]}
+        if binding:
+            override["repository"] = "example/" + name
+            e["registration"]["repository"] = override["repository"]
         r.update(override)
         if build_overrides:
             override.update(build_overrides)
@@ -88,7 +93,12 @@ def trial(
             r["image"] + "@" + r["digest"]
         )
     packet, trust = package_inputs(
-        args, public_build_key=key, expected=expected, manifests=objects
+        args,
+        public_build_key=key,
+        expected=expected,
+        manifests=objects,
+        package_key=package_key,
+        child=child,
     )
     packet["build"] = build
     return packet, trust, args["at"]
@@ -115,3 +125,20 @@ def admission(obj, actor="gitops", uid="review-1"):
             "object": obj,
         },
     }
+
+
+def with_rescan(packet, trust, key):
+    """Sign the normalized reader scan with a separate disposable scanner identity."""
+    from base64 import b64encode
+    from evaluator.decision import rescan_subject
+    from evaluator.records import digest
+    from tests.test_approval import signed
+
+    proof = dict(packet["build"]["record"], ref=digest(packet["build"])[7:])
+    scan = packet["observation"]["body"]["evidence"]["scan"]
+    binding = rescan_subject(trust["target"], proof, scan)
+    return dict(packet, rescan=signed(key, **binding)), dict(
+        trust,
+        scannerKey=b64encode(key.public_key().public_bytes_raw()).decode(),
+        scanPin=digest(binding),
+    )
