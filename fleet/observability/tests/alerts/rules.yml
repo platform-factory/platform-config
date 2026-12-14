@@ -1,0 +1,18 @@
+groups:
+  - name: orders-development
+    rules:
+      - alert: OrdersGreetingErrors
+        expr: |
+          sum(increase(http_server_request_duration_seconds_count{
+            deployment_environment_name="development",k8s_namespace_name="orders",
+            service_name="hello-world",http_route="/",http_response_status_code=~"5.."
+          }[5m])) >= 5
+        for: 2m
+        labels:
+          owner: orders-engineering
+          environment: development
+          namespace: orders
+          service: hello-world
+          severity: warning
+        annotations:
+          summary: Sustained server errors on the Orders greeting in development

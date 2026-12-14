@@ -71,3 +71,12 @@ For a Helm-managed trial, stop any senders, then run `helm uninstall otel --name
 Run `bash fleet/observability/tests/restart.sh /absolute/path/to/hello-world` from this repository with Docker, Bash, Git, OpenSSL, curl and Python 3. Use a clean, trusted checkout of the instrumented fixture. The script builds the image and starts a pinned Grafana LGTM development backend with a disposable volume and loopback-only HTTP ports. It requires the default localhost test settings and should run on a private workstation.
 
 The test sends a single traced greeting and checks that the trace and log share an ID. It checks the successful request metric for the same service instance, release, environment, route and namespace. It then stops the sender, restarts the backend and repeats the queries without another request. Cleanup removes its containers, network and volume. Image layers may remain cached. The test bypasses the in-cluster collector. A restart on one host does not establish durable cloud storage, disaster recovery or alert delivery.
+
+## Test Orders alert routing locally
+
+Run `bash fleet/observability/tests/alerts/check.sh` from the repository root with a local Docker daemon. It may pull three pinned images. No webhook credentials or cluster access are needed. The test uses a private Docker network without published ports.
+
+1. Prometheus evaluates [the example rule](tests/alerts/rules.yml) against synthetic counters for the metric checked by the persistence test. The alert requires a five-minute increase of at least five HTTP 5xx responses on the Orders greeting for two minutes. The fixture checks the pending period, firing, recovery and exclusion of successful traffic, staging and other namespaces.
+2. The [probe](tests/alerts/probe.py) submits equivalent alert labels directly to Alertmanager. A local receiver checks both firing and resolution. Changing the owner, environment or namespace must route the message to the separate test fallback.
+
+These are two independent tests. This directory is outside Helm templates. The pilot installs neither rule nor receiver. The thresholds and short delivery intervals are test values. Before live use, confirm the exported labels, calibrate the threshold, configure authenticated owner and fallback destinations, and test receipt and acknowledgement with an on-call engineer. A missing metric needs a separate availability check.
