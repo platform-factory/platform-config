@@ -1,0 +1,18 @@
+{
+  "changedPaths": ["fleet/dev/templates/roles.yaml"],
+  "change": "1111111111111111111111111111111111111111",
+  "children": {
+    "development": {
+      "bindings": {},
+      "evidence": {},
+      "before": [],
+      "expectedSelections": ["orders/api"]
+    },
+    "staging": {
+      "bindings": {},
+      "evidence": {},
+      "before": [],
+      "expectedSelections": ["orders/api"]
+    }
+  }
+}

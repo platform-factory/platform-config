@@ -57,7 +57,9 @@ The local profiles intentionally accept a small subset of Kubernetes. A bundle i
 
 Each container sets positive CPU requests and limits in millicores (`m`) and memory in mebibytes (`Mi`). Requests cannot exceed limits. For this small local profile, the limits are capped at 1000m and 1024Mi per container. Cluster quota and actual capacity are checked separately.
 
-The checker rejects unknown fields and extra resources, including infrastructure declarations for VMs, functions or networks, plus Secrets, service accounts, RBAC, sidecars, volumes, host access, command overrides and annotations. The sole accepted environment setting is the literal `PF_TELEMETRY=enabled` for the Orders Hello World HTTP fixture. Secret references remain forbidden. The checker cannot verify repository ownership, image contents, cloud IAM or runtime behavior. The release review, image scanning and Kubernetes admission checks remain separate.
+The checker rejects unknown fields and extra resources, including infrastructure declarations for VMs, functions or networks, plus Secrets, service accounts, RBAC, sidecars, arbitrary volumes, host access, command overrides and annotations. The command above checks stateless workloads. A protected reader may pass independently approved names to `review(..., declarations=...)`. Each name must match an exact read-only application or client credential mount for the workload. Never obtain this list from a proposed manifest.
+
+Only the Orders Hello World HTTP fixture accepts a telemetry switch. Its legacy development configuration uses `PF_TELEMETRY=enabled` without a client certificate. The protected configuration requires both `PF_TELEMETRY=mtls` and the approved `hello-world-otlp` mount. Backend credentials stay with the Collector. The checker cannot verify repository ownership, image contents, cloud IAM or runtime behavior. The release review, image scanning and Kubernetes admission checks remain separate.
 
 ## Test without infrastructure
 

@@ -59,7 +59,7 @@ spec:
         variables.job.backoffLimit <= 3 &&
         has(variables.job.activeDeadlineSeconds) && variables.job.activeDeadlineSeconds <= 3600
       message: Use the approved image, one completion, at most three retries and a one-hour deadline.
-    {{- include "fleet.stateless" . | nindent 4 }}
+    {{- include "fleet.credentials" $.secrets | nindent 4 }}
   {{- end }}
 {{- end }}
 {{- end -}}

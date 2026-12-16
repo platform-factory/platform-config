@@ -5,6 +5,7 @@ import re
 import sys
 
 import yaml
+from secret_refs import check_pod, reserved
 
 LABEL = "app.kubernetes.io/name"
 KINDS = {
@@ -71,7 +72,7 @@ def resources(spec):
         )
 
 
-def pod_template(template, name, image, kind, namespace):
+def pod_template(template, name, image, kind, namespace, declarations):
     fields(template, "template", "metadata spec")
     require(
         template["metadata"] == {"labels": {LABEL: name}},
@@ -82,7 +83,7 @@ def pod_template(template, name, image, kind, namespace):
         template["spec"],
         "pod",
         "serviceAccountName automountServiceAccountToken securityContext containers",
-        "restartPolicy",
+        "restartPolicy volumes" if declarations else "restartPolicy",
     )
     require(
         pod["serviceAccountName"] == name
@@ -111,12 +112,12 @@ def pod_template(template, name, image, kind, namespace):
         containers[0],
         "container",
         "name image securityContext resources" + extra,
-        "env",
+        "env volumeMounts" if declarations else "env",
     )
+    check_pod(pod, namespace, name, declarations)
     if "env" in c:
         require(
-            (namespace, name, kind) == ("orders", "hello-world", "http")
-            and c["env"] == [{"name": "PF_TELEMETRY", "value": "enabled"}],
+            (namespace, name, kind) == ("orders", "hello-world", "http"),
             "Only the Hello World telemetry switch is supported",
         )
     require(c["image"] == image, "Image differs from approved digest")
@@ -180,32 +181,14 @@ def schedule(value):
             integer(int(token), low, high, "schedule field")
 
 
-def review(data, kind, namespace, name, image):
+def review(data, kind, namespace, name, image, *, declarations=()):
     require(0 < len(data) <= MAX_BYTES, "Expected at most 64 KiB of rendered YAML")
     for slug in (name, namespace):
         require(
             len(slug) <= 40 and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", slug),
             "Invalid approved name or namespace",
         )
-    require(
-        namespace
-        not in (
-            "default",
-            "argocd",
-            "observability",
-            "environments",
-            "monitoring",
-            "cert-manager",
-            "edge",
-            "gateways",
-            "configconnector-operator-system",
-            "kyverno",
-        )
-        and not namespace.startswith(
-            ("kube-", "gke-", "cnrm-", "istio-", "kgateway-", "platform-")
-        ),
-        "Reserved namespace",
-    )
+    require(not reserved(namespace), "Reserved namespace")
     require(
         re.fullmatch(
             r"[a-z0-9][a-z0-9.-]+(?:/[a-z0-9][a-z0-9._-]*)+/"
@@ -266,7 +249,7 @@ def review(data, kind, namespace, name, image):
         template = job_template(
             fields(cron["jobTemplate"], "jobTemplate", "spec")["spec"]
         )
-    pod_template(template, name, image, kind, namespace)
+    pod_template(template, name, image, kind, namespace, declarations)
 
 
 def main():

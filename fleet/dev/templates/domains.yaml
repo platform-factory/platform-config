@@ -14,6 +14,9 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
     platform.thecloudgeek.io/platform-project: {{ $.Values.platformProjectId | quote }}
     platform.thecloudgeek.io/domain-project: {{ .projectId | quote }}
+    {{- if .ownerGroup }}
+    platform.thecloudgeek.io/logical-owner: {{ .ownerGroup | quote }}
+    {{- end }}
     {{- if .groupEmail }}
     platform.thecloudgeek.io/owner-group: {{ .groupEmail | quote }}
     {{- end }}

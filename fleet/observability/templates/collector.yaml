@@ -1,10 +1,17 @@
 {{- if .Values.enabled }}
+{{- $name := "otel-collector" }}
+{{- if .Values.secure }}
+  {{- $name = printf "otel-%s" .Values.secure.workload }}
+{{- end }}
 {{- if ne .Release.Namespace "observability" }}{{ fail "install in the observability namespace" }}{{ end }}
 {{- $config := include "observability.config" . }}
+{{- if .Values.secure }}
+  {{- $config = include "observability.secure" .Values.secure }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: otel-collector
+  name: {{ $name }}
   namespace: observability
 data:
   collector.yaml: |
@@ -13,19 +20,19 @@ data:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: otel-collector
+  name: {{ $name }}
   namespace: observability
 automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: otel-collector
+  name: {{ $name }}
   namespace: observability
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: otel-collector
+    app.kubernetes.io/name: {{ $name }}
   ports:
     - {name: otlp-grpc, port: 4317, targetPort: otlp-grpc}
     - {name: otlp-http, port: 4318, targetPort: otlp-http}
@@ -33,22 +40,22 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: otel-collector
+  name: {{ $name }}
   namespace: observability
 spec:
   replicas: 1
   revisionHistoryLimit: 2
   selector:
     matchLabels:
-      app.kubernetes.io/name: otel-collector
+      app.kubernetes.io/name: {{ $name }}
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: otel-collector
+        app.kubernetes.io/name: {{ $name }}
       annotations:
         checksum/config: {{ $config | sha256sum | quote }}
     spec:
-      serviceAccountName: otel-collector
+      serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -75,6 +82,13 @@ spec:
                   name: {{ .authorizationSecret.name | quote }}
                   key: {{ .authorizationSecret.key | quote }}
             {{- end }}
+            {{- if .Values.secure }}
+            {{- range $signal, $destination := .Values.secure.destinations }}
+            - name: OTLP_{{ upper $signal }}_AUTH
+              valueFrom:
+                secretKeyRef: {{ $destination.authorizationSecret | toJson }}
+            {{- end }}
+            {{- end }}
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {cpu: 250m, memory: 192Mi}
@@ -94,8 +108,18 @@ spec:
             - name: configuration
               mountPath: /config
               readOnly: true
+            {{- if .Values.secure }}
+            - name: certificates
+              mountPath: /certs
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if .Values.secure }}
+        - name: certificates
+          secret:
+            secretName: {{ .Values.secure.certificateSecret | quote }}
+        {{- end }}
         - name: configuration
           configMap:
-            name: otel-collector
+            name: {{ $name }}
 {{- end }}

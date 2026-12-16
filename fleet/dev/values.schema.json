@@ -4,10 +4,61 @@
   "required": ["environment", "platformProjectId", "approvedDomains", "releases"],
   "additionalProperties": false,
   "definitions": {
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": {"const": "0000000000000000000000000000000000000000"}
+    },
     "name": {
       "type": "string",
       "pattern": "^[a-z]([a-z0-9]*(-[a-z0-9]+)*)?$",
       "maxLength": 40
+    },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$"
+        },
+        "addresses": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "ipv4"
+          }
+        },
+        "authorizationSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "key"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "key": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^[a-zA-Z0-9][-._a-zA-Z0-9]*$"
+            }
+          }
+        }
+      },
+      "required": [
+        "host",
+        "addresses",
+        "authorizationSecret"
+      ]
     },
     "project": {
       "type": "string",
@@ -15,20 +66,90 @@
     }
   },
   "properties": {
+    "gitOwner": {
+      "type": "string",
+      "maxLength": 39,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "not": {"const": "platform-factory"}
+    },
     "environment": {"enum": ["development", "staging", "production"]},
     "releaseEnvironment": {"enum": ["development", "staging", "production"]},
-    "controllerRevision": {"type": "string", "pattern": "^([0-9a-f]{40})?$"},
+    "controllers": {
+      "type": "object", "additionalProperties": false,
+      "required": ["environment", "observabilityRevision", "secretsRevision"],
+      "properties": {
+        "environment": {"enum": ["development", "staging", "production"]},
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "credentialVersion",
+            "destinations"
+          ],
+          "properties": {
+            "credentialVersion": {
+              "type": "string",
+              "pattern": "^v[1-9][0-9]{0,8}$"
+            },
+            "destinations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "metrics",
+                "logs",
+                "traces"
+              ],
+              "properties": {
+                "metrics": {
+                  "$ref": "#/definitions/destination"
+                },
+                "logs": {
+                  "$ref": "#/definitions/destination"
+                },
+                "traces": {
+                  "$ref": "#/definitions/destination"
+                }
+              }
+            }
+          }
+        },
+        "observabilityRevision": {"$ref": "#/definitions/revision"},
+        "secretsRevision": {"$ref": "#/definitions/revision"}
+      }
+    },
+    "controllerRevision": {"const": ""},
     "platformProjectId": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/project"}]},
     "approvedDomains": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "projectId", "ready"],
+        "required": ["name", "projectId", "ready", "ownerGroup", "bindings"],
         "properties": {
           "name": {"$ref": "#/definitions/name"},
           "projectId": {"$ref": "#/definitions/project"},
           "groupEmail": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+@[a-z0-9.-]+[.][a-z]{2,}$"},
+          "ownerGroup": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63},
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "repositoryId", "repository", "profile", "registryRevision", "registrationRevision"],
+              "properties": {
+                "name": {"$ref": "#/definitions/name"},
+                "repository": {"type": "string", "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$"},
+                "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+                "profile": {"enum": ["http", "worker", "job", "cronjob"]},
+                "registryRevision": {"$ref": "#/definitions/revision"},
+                "secretNames": {
+                  "type": "array", "uniqueItems": true, "maxItems": 2,
+                  "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*-(app|otlp)$"}
+                },
+                "registrationRevision": {"$ref": "#/definitions/revision"}
+              }
+            }
+          },
           "ready": {"const": true}
         }
       }
@@ -44,8 +165,8 @@
           "domain": {"$ref": "#/definitions/name"},
           "name": {"$ref": "#/definitions/name"},
           "profile": {"enum": ["http", "worker", "job", "cronjob"]},
-          "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
-          "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+          "revision": {"$ref": "#/definitions/revision"},
           "approved": {"const": true},
           "image": {"type": "string", "pattern": "^(ghcr[.]io/platform-factory|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+)/[a-z0-9-]+@sha256:[0-9a-f]{64}$"},
           "serviceAccountEmail": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"}

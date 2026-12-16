@@ -1,0 +1,18 @@
+# The management installer supplies an explicit platform project and the
+# domains it has finished provisioning. An unconfigured root deploys nothing.
+environment: development
+platformProjectId: ""
+approvedDomains: []
+
+# Protected platform configuration. Empty disables new controller installs.
+controllerRevision: "b64d60375e277b8f2a2922ed58214b8466abe845"
+
+# Keep release selection in Git. The installer must leave this field unset.
+# Platform-owned smoke fixture. Carries no domain data grants.
+releases:
+  - domain: orders
+    name: hello-world
+    repositoryId: "1495124721"
+    revision: "b669cf6ec5ae0d649ace431949e3d9a87c66f117"
+    image: "us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads/hello-world@sha256:e636d55c5eaa186e3b7fdae0596d335df7cb83b9ef35a22de4bfe4e447bf2c9c"
+    approved: true

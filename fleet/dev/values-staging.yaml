@@ -1,12 +1,3 @@
-# The installer supplies environment and project membership separately.
 releaseEnvironment: staging
 controllerRevision: ""
-releases:
-  - environment: staging
-    profile: http
-    domain: orders
-    name: hello-world
-    repositoryId: "1495124721"
-    revision: "606d30ec26e7eb67ccae8d9f5806c7d1eae2063f"
-    image: "us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads/hello-world@sha256:d3f647dfe5e827462b405423d36cefa7b7f14a55e6e680f8830d30b9c36095ac"
-    approved: true
+releases: []

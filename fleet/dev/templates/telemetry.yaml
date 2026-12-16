@@ -1,0 +1,42 @@
+{{- if and .Values.controllers .Values.controllers.telemetry }}
+{{- $settings := .Values.controllers.telemetry }}
+{{- range $domain := .Values.approvedDomains }}
+{{- if not (hasKey $domain "bindings") }}{{ fail "telemetry requires verified registrations" }}{{ end }}
+{{- range $binding := $domain.bindings }}
+{{- if has (printf "%s-otlp" $binding.name) ($binding.secretNames | default list) }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pf-otel-{{ $binding.name }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ $.Values.controllers.observabilityRevision | quote }}
+    path: fleet/observability
+    helm:
+      valuesObject:
+        enabled: true
+        secure:
+          domain: {{ $domain.name | quote }}
+          ownerGroup: {{ $domain.ownerGroup | quote }}
+          workload: {{ $binding.name | quote }}
+          environment: {{ $.Values.environment | quote }}
+          certificateSecret: {{ printf "otel-%s-%s" $binding.name $settings.credentialVersion | quote }}
+          destinations: {{ $settings.destinations | toJson }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true
+      - CreateNamespace=true
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -2,17 +2,98 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["enabled", "allowHelloWorld", "export"],
+  "required": [
+    "enabled",
+    "allowHelloWorld",
+    "export"
+  ],
   "properties": {
-    "enabled": {"type": "boolean"},
-    "allowHelloWorld": {"type": "boolean"},
+    "enabled": {
+      "type": "boolean"
+    },
+    "allowHelloWorld": {
+      "type": "boolean"
+    },
     "export": {
+      "anyOf": [
+        {
+          "type": "object",
+          "maxProperties": 0
+        },
+        {
+          "$ref": "#/definitions/destination"
+        }
+      ]
+    },
+    "secure": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [
-        {"maxProperties": 0},
-        {"required": ["host", "addresses", "authorizationSecret"]}
+      "required": [
+        "domain",
+        "workload",
+        "ownerGroup",
+        "environment",
+        "certificateSecret",
+        "destinations"
       ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 40
+        },
+        "workload": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 40,
+          "not": {
+            "const": "collector"
+          }
+        },
+        "ownerGroup": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 63
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "staging",
+            "production"
+          ]
+        },
+        "certificateSecret": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 63
+        },
+        "destinations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "metrics",
+            "logs",
+            "traces"
+          ],
+          "properties": {
+            "metrics": {
+              "$ref": "#/definitions/destination"
+            },
+            "logs": {
+              "$ref": "#/definitions/destination"
+            },
+            "traces": {
+              "$ref": "#/definitions/destination"
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "host": {
           "type": "string",
@@ -24,17 +105,54 @@
           "minItems": 1,
           "maxItems": 8,
           "uniqueItems": true,
-          "items": {"type": "string", "format": "ipv4"}
+          "items": {
+            "type": "string",
+            "format": "ipv4"
+          }
         },
         "authorizationSecret": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["name", "key"],
+          "required": [
+            "name",
+            "key"
+          ],
           "properties": {
-            "name": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-            "key": {"type": "string", "maxLength": 253, "pattern": "^[a-zA-Z0-9][-._a-zA-Z0-9]*$"}
+            "name": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "key": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^[a-zA-Z0-9][-._a-zA-Z0-9]*$"
+            }
           }
         }
+      },
+      "required": [
+        "host",
+        "addresses",
+        "authorizationSecret"
+      ]
+    }
+  },
+  "if": {
+    "required": [
+      "secure"
+    ]
+  },
+  "then": {
+    "properties": {
+      "enabled": {
+        "const": true
+      },
+      "allowHelloWorld": {
+        "const": false
+      },
+      "export": {
+        "maxProperties": 0
       }
     }
   }

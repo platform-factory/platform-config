@@ -5,6 +5,7 @@ import unittest
 import yaml
 from prepare import resources
 from review import LABEL, MAX_BYTES, review
+from secret_refs import check_pod, references
 
 NAME = "workload"
 NAMESPACE = "orders"
@@ -27,6 +28,54 @@ def check(kind, docs, image=IMAGE):
 
 class ReviewTests(unittest.TestCase):
     kinds = ("http", "worker", "job", "cronjob")
+
+    def test_telemetry_mode_matches_the_approved_client_mount(self):
+        name = "hello-world"
+        image = IMAGE.replace("/workload@", "/hello-world@")
+        for names, mode, expected in (
+            (["hello-world-otlp"], "mtls", True),
+            (["hello-world-app", "hello-world-otlp"], "mtls", True),
+            (["hello-world-otlp"], "enabled", False),
+            (["hello-world-otlp"], None, False),
+            (["hello-world-app"], "mtls", False),
+            ([], "mtls", False),
+        ):
+            with self.subTest(names=names, mode=mode):
+                docs, pod = fixture("http", name, NAMESPACE, image)
+                if names:
+                    volumes, mounts = references(NAMESPACE, name, names)
+                    pod["volumes"] = volumes
+                    pod["containers"][0]["volumeMounts"] = mounts
+                if mode:
+                    pod["containers"][0]["env"] = [
+                        {"name": "PF_TELEMETRY", "value": mode}
+                    ]
+                args = (
+                    yaml.safe_dump_all(docs).encode(),
+                    "http",
+                    NAMESPACE,
+                    name,
+                    image,
+                )
+                if expected:
+                    review(*args, declarations=names)
+                    check_pod(pod, NAMESPACE, name, names)
+                else:
+                    with self.assertRaises(ValueError):
+                        review(*args, declarations=names)
+                    with self.assertRaises(ValueError):
+                        check_pod(pod, NAMESPACE, name, names)
+
+    def test_no_mounts_in_platform_namespaces(self):
+        for domain in (
+            "kyverno",
+            "cert-manager",
+            "edge",
+            "istio-system",
+            "kgateway-test",
+        ):
+            with self.subTest(domain=domain), self.assertRaises(ValueError):
+                references(domain, "api", ["api-app"])
 
     def test_telemetry_switch_is_specific_to_the_orders_http_fixture(self):
         switch = {"name": "PF_TELEMETRY", "value": "enabled"}
