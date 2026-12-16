@@ -36,7 +36,7 @@ Adding a verified `groupEmail` on a domain binds only an observation role in tha
 
 ## Release one workload
 
-Use the approved build workflow to obtain a signed image and complete scan evidence. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs independent peer approval and an authorized sync. Check the proposed release against the management handoff, the [workload profile](containers/) and the [protected release reader](enforcement/README.md). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
+Use the approved build workflow to obtain a signed image and complete scan evidence. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs independent peer approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
 
 Record the numeric GitHub repository ID from the verified registration and compare it with the current repository. Stop on any mismatch or replacement. This example requires a corresponding binding for the workload in the management handoff. Substitute the reviewed revision and signed image digest.
 
@@ -67,7 +67,7 @@ For nonempty selections, supply the matching four-field handoffs in `PF_FLEET_HA
 
 The selection check renders each environment and compares all application sources with their registered placement. It does not fetch a private workload, authenticate a reviewer, verify a signed image, compare historical promotion evidence or issue deployment authority. Require independent protected checks on the actual overlay, credentials, signatures and previous release before a live sync.
 
-The original Orders release selections and controller pin are historical and live under [test fixtures](tests/fixtures/). For historical enforcement tests, `PF_TRIAL_EVIDENCE` may point to the original private evidence directory. The comparison replays the checksummed preview manifest against local Git history.
+The original Orders release selections and controller pin are historical and live under [test fixtures](tests/fixtures/). The release gate that replayed them is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
 
 ### Preserve the development source through staging and rollback
 
@@ -116,6 +116,6 @@ Batch policies require the approved image, identity, single completion, a bounde
 
 AppProjects restrict source, destination and resource kinds. The admission policies scope identities to permitted objects in the domain. Workloads sharing a namespace still depend on trusted review of each pinned repository revision and the shared Argo CD controller. These checks do not establish hostile-tenant isolation.
 
-## Enterprise comparison
+## Prove that admission is in effect
 
-The [protected fleet reader](enforcement/README.md) provides an isolated comparison, release checks and child admission trial. It has no active signer or hosted enforcement privileges. Keep the pinned preview selections and required chart check during migration. Only the trusted deployment path may choose the installed package, observed evidence and signing keys.
+The `probe` function in [readiness.py](tests/readiness.py) checks a live cluster. It repeats one allowed and one refused object as server-side dry runs until both results hold, so neither object is created.
