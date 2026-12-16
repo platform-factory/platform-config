@@ -36,9 +36,9 @@ Adding a verified `groupEmail` on a domain binds only an observation role in tha
 
 ## Release one workload
 
-Use the approved build workflow to obtain a signed image and complete scan evidence. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs independent peer approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
+Use the approved build workflow to obtain an image and its scan result. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs independent peer approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
 
-Record the numeric GitHub repository ID from the verified registration and compare it with the current repository. Stop on any mismatch or replacement. This example requires a corresponding binding for the workload in the management handoff. Substitute the reviewed revision and signed image digest.
+Record the numeric GitHub repository ID from the verified registration and compare it with the current repository. Stop on any mismatch or replacement. This example requires a corresponding binding for the workload in the management handoff. Substitute the reviewed revision and image digest.
 
 ```yaml
 releases:

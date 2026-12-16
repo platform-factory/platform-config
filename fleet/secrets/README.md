@@ -85,8 +85,7 @@ including scheduled work. Apply admission rules before delivering secrets.
 Wait for the local controller and certificate, then use paired API dry runs
 for each relevant profile. Only allow a rollout after both the exact mounts
 and a refused sibling reference have been observed on the target under the
-expected policy. Confirm the registered service account and signed digest at the
-separate image verifier. No controller writes or tenant credentials are needed
+expected policy. Confirm the registered service account and the approved image digest. No controller writes or tenant credentials are needed
 for the following local Helm and CEL exercise.
 
 ```sh
