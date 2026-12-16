@@ -1,28 +1,42 @@
 {{- if .Values.enabled }}
+{{- $name := "otel-collector" }}
+{{- if .Values.secure }}
+  {{- $name = printf "otel-%s" .Values.secure.workload }}
+{{- end }}
+{{- $domain := "orders" }}
+{{- $workload := "hello-world" }}
+{{- $addresses := .Values.export.addresses | default (list) }}
+{{- if .Values.secure }}
+  {{- $domain = .Values.secure.domain }}
+  {{- $workload = .Values.secure.workload }}
+  {{- range .Values.secure.destinations }}
+    {{- $addresses = concat $addresses .addresses }}
+  {{- end }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: otel-collector
+  name: {{ $name }}
   namespace: observability
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: otel-collector
+      app.kubernetes.io/name: {{ $name }}
   policyTypes: [Ingress, Egress]
-  {{- if .Values.allowHelloWorld }}
+  {{- if or .Values.allowHelloWorld .Values.secure }}
   ingress:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: orders
+              kubernetes.io/metadata.name: {{ $domain | quote }}
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: hello-world
+              app.kubernetes.io/name: {{ $workload | quote }}
       ports:
         - {protocol: TCP, port: 4317}
         - {protocol: TCP, port: 4318}
   {{- end }}
-  {{- with .Values.export }}
+  {{- if $addresses }}
   egress:
     - to:
         - namespaceSelector:
@@ -35,24 +49,24 @@ spec:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
     - to:
-        {{- range .addresses }}
+        {{- range (uniq $addresses) }}
         - ipBlock:
             cidr: {{ . }}/32
         {{- end }}
       ports:
         - {protocol: TCP, port: 443}
   {{- end }}
-{{- if .Values.allowHelloWorld }}
+{{- if or .Values.allowHelloWorld .Values.secure }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: hello-world-otlp
-  namespace: orders
+  name: {{ $workload }}-{{ ternary "otlp-mtls" "otlp" (not (empty .Values.secure)) }}
+  namespace: {{ $domain | quote }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: hello-world
+      app.kubernetes.io/name: {{ $workload | quote }}
   policyTypes: [Egress]
   egress:
     - to:
@@ -61,7 +75,7 @@ spec:
               kubernetes.io/metadata.name: observability
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: otel-collector
+              app.kubernetes.io/name: {{ $name }}
       ports:
         - {protocol: TCP, port: 4317}
         - {protocol: TCP, port: 4318}

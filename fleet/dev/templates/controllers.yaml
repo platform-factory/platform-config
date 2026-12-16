@@ -1,50 +1,46 @@
-{{- $pilot := false }}
-{{- range .Values.releases }}
-  {{- if and (eq .domain "orders") (eq .name "hello-world") (eq (default "http" .profile) "http") }}
-    {{- $pilot = true }}
-  {{- end }}
+{{- $domains := list }}
+{{- range .Values.approvedDomains }}
+  {{- $domains = append $domains .name }}
 {{- end }}
-{{- if and (eq .Values.environment "development") .Values.controllerRevision $pilot }}
+{{- if .Values.controllers }}
 {{- range $path := list "observability" "secrets" }}
+{{- $revision := get $.Values.controllers (printf "%sRevision" $path) }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: dev-{{ $path }}-bootstrap
+  name: {{ include "fleet.overlay" $ }}-{{ $path }}-bootstrap
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "0"
 spec:
   project: default
   source:
-    repoURL: https://github.com/platform-factory/platform-config.git
-    targetRevision: {{ $.Values.controllerRevision | quote }}
-    path: fleet/{{ $path }}
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ $revision | quote }}
     {{- if eq $path "observability" }}
+    path: fleet/observability
     helm:
       valuesObject:
         enabled: true
-        allowHelloWorld: true
+        allowHelloWorld: false
         export: {}
     {{- else }}
-    directory:
-      include: install.yaml
+    path: fleet/secrets/bootstrap
+    helm:
+      valuesObject:
+        environment: {{ $.Values.environment }}
+        domains: {{ $domains | toJson }}
     {{- end }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ ternary "observability" "argocd" (eq $path "observability") }}
   syncPolicy:
-    automated:
-      selfHeal: true
-      prune: false
     syncOptions:
       - FailOnSharedResource=true
       {{- if eq $path "observability" }}
       - CreateNamespace=true
       {{- end }}
-    retry:
-      limit: 5
-      backoff: {duration: 5s, factor: 2, maxDuration: 2m}
 {{- end }}
 {{- end }}

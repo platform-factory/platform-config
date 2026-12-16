@@ -29,7 +29,7 @@ def check(condition, message):
 
 
 def release():
-    values = yaml.safe_load((HERE.parent / "dev/values.yaml").read_text())
+    values = yaml.safe_load((HERE.parent / "tests/fixtures/pilot-development.yaml").read_text())
     (entry,) = [
         row for row in values["releases"] if row["domain"] == "orders" and row["name"] == "hello-world"
     ]

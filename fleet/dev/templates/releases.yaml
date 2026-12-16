@@ -1,7 +1,7 @@
 {{- range .Values.releases }}
 {{- $release := . }}
 {{- $app := printf "%s-%s" .domain .name }}
-{{- $repo := printf "https://github.com/platform-factory/%s" .name }}
+{{- $repo := printf "https://github.com/%s/%s" $.Values.gitOwner .name }}
 {{- $profile := default "http" .profile }}
 {{- $labels := dict "domain" .domain "environment" $.Values.environment }}
 ---
@@ -74,19 +74,6 @@ spec:
     targetRevision: {{ .revision | quote }}
     path: k8s/{{ include "fleet.overlay" $ }}
   syncPolicy:
-    {{- if and (ne $.Values.environment "production") (ne $profile "job") }}
-    automated:
-      selfHeal: true
-      prune: false
-    {{- end }}
     syncOptions:
       - FailOnSharedResource=true
-    {{- if and (ne $.Values.environment "production") (ne $profile "job") }}
-    retry:
-      limit: 5
-      backoff:
-        duration: 5s
-        factor: 2
-        maxDuration: 2m
-    {{- end }}
 {{- end }}

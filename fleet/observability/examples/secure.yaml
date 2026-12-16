@@ -1,0 +1,20 @@
+enabled: true
+secure:
+  domain: orders
+  workload: hello-world
+  ownerGroup: orders-engineering
+  environment: development
+  certificateSecret: otel-hello-world-v1
+  destinations:
+    metrics:
+      host: metrics.example.invalid
+      addresses: [192.0.2.10]
+      authorizationSecret: {name: metrics-writer, key: token}
+    logs:
+      host: logs.example.invalid
+      addresses: [192.0.2.11]
+      authorizationSecret: {name: logs-writer, key: token}
+    traces:
+      host: traces.example.invalid
+      addresses: [192.0.2.12]
+      authorizationSecret: {name: traces-writer, key: token}

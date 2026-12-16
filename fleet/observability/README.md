@@ -80,3 +80,22 @@ Run `bash fleet/observability/tests/alerts/check.sh` from the repository root wi
 2. The [probe](tests/alerts/probe.py) submits equivalent alert labels directly to Alertmanager. A local receiver checks both firing and resolution. Changing the owner, environment or namespace must route the message to the separate test fallback.
 
 These are two independent tests. This directory is outside Helm templates. The pilot installs neither rule nor receiver. The thresholds and short delivery intervals are test values. Before live use, confirm the exported labels, calibrate the threshold, configure authenticated owner and fallback destinations, and test receipt and acknowledgement with an on-call engineer. A missing metric needs a separate availability check.
+
+## Protected telemetry
+
+The optional secure path provisions one platform-operated gateway per authenticated workload. Select the independently pinned controller configuration in the [fleet guide](../README.md). Supply a reviewed `controllers.telemetry` object with `credentialVersion: v1` and the three `destinations` from [the synthetic example](examples/secure.yaml). In the verified workload binding declare `<workload>-otlp` under `secretNames`. The trusted root supplies the environment, registered ownerGroup, domain and workload. Never let the application supply this chart's values or certificates for other clients.
+
+The gateway listens at `otel-<workload>.observability.svc.cluster.local`. The workload certificate is mounted through the independently approved secret mechanism. Provision the Collector Secret `otel-<workload>-v1` in observability using a dedicated server key and certificate (`tls.key`, `tls.crt`), an exclusive client issuer for this workload and environment only (`client-ca.crt`) and the exporter trust bundle (`export-ca.crt`). Sharing a client issuer between workloads breaks identity isolation. Restrict the protected namespace, issuer, and exporter credential administration to authorized platform operators. Keep routing changes and client credential issuance out of application Git.
+
+Each destination requires its own HTTPS hostname, allowed IPv4 addresses and authorization Secret reference, even if the backend is shared. The policy permits only DNS and TCP 443 to the combined approved addresses. Rotate credentials using versioned Secret references and bump the gateway credential version for a server certificate rotation. Confirm new end-to-end receipts before retiring old credentials. Change only the trace destination to reroute traces without an application restart.
+
+The transform overrides workload identifiers, removes arbitrary resource and record attributes and replaces log bodies and span names. It cannot classify all instrumentation contents. Review metric names, events, links, scopes and permitted attributes for data minimization. Do not emit secrets. Test missing, stale or future-dated receipts independently at each backend with the platform-management security receiver checks. Queues are bounded in memory and can lose records on restart. Audit delivery is separate.
+
+To test locally with sibling platform-config and hello-world repositories, run these commands from platform-config. The last uses OpenSSL 3 and local Docker. It starts disposable TLS servers, a local .NET application and the pinned Collector on an internal network. It verifies all three destinations, client-auth rejection, a redaction marker, Collector replacement and the same sender after trace rerouting. No enterprise destination is contacted.
+
+```sh
+python3 -B -m unittest discover -s fleet/tests -p test_telemetry.py
+python3 -B fleet/observability/tests/secure.py
+```
+
+Before any rollout, inventory retained pilot policies. Explicitly withdraw the legacy cleartext sender exception, verify denial and check injected identity at the approved backend. Restart the old Collector only after reviewing its approved pin, credentials and routing if a migration must be reversed.
