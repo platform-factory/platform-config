@@ -327,24 +327,12 @@ class ReadOnly(unittest.TestCase):
             }
             for env in ("development", "staging")
         }
-        trusted = {
-            "changedPaths": ["fleet/dev/templates/roles.yaml"],
-            "change": "1" * 40,
-            "children": {
-                env: {
-                    "bindings": {},
-                    "evidence": {},
-                    "before": [],
-                    "expectedSelections": ["orders/api"],
-                }
-                for env in rendered
-            },
-        }
+        # Supply a fixed synthetic inventory independently of the proposed render.
+        observations = HERE / "fixtures" / "unbound-observations.json"
+        trusted = json.loads(observations.read_bytes())
         assets = Path(os.getenv("PF_TRIAL_EVIDENCE", BASE / "evidence")) / "policy"
         pin = json.loads((assets / "pins.json").read_text())["current"]
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "trusted.json"
-            path.write_text(json.dumps(trusted))
             raw = subprocess.check_output(
                 [
                     sys.executable,
@@ -352,7 +340,7 @@ class ReadOnly(unittest.TestCase):
                     "-B",
                     HERE / "report.py",
                     "--observations",
-                    path,
+                    observations,
                     "--bundle",
                     assets / "current.json",
                     "--key",
@@ -365,9 +353,12 @@ class ReadOnly(unittest.TestCase):
                 input=json.dumps(rendered).encode(),
                 cwd=folder,
             )
-            for child in json.loads(raw)["children"].values():
+            children = json.loads(raw)["children"]
+            self.assertEqual(set(children), {"development", "staging"})
+            for child in children.values():
                 self.assertEqual(child["decisions"][0]["decision"], "hold")
-            self.assertEqual(list(Path(folder).iterdir()), [path])
+                self.assertEqual(child["decisions"][0]["reasons"], ["owner_unresolved"])
+            self.assertEqual(list(Path(folder).iterdir()), [])
         del rendered["staging"]
         with self.assertRaises(ValueError):
             report(rendered, trusted, {}, None)

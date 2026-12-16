@@ -60,6 +60,7 @@ class Receiver(BaseHTTPRequestHandler):
 
 def receive():
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain("/certs/tls.crt", "/certs/tls.key")
     server = ThreadingHTTPServer(("", 443), Receiver)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
@@ -68,6 +69,7 @@ def receive():
 
 def probe():
     tls = ssl.create_default_context(cafile="/certs/ca.crt")
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     for cert in (None, "untrusted", "tls"):
         if cert:
             tls.load_cert_chain("/certs/" + cert + ".crt", "/certs/" + cert + ".key")
