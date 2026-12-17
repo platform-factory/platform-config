@@ -73,7 +73,7 @@ jobs:
         run: |
           python3 -B fleet/tests/admission.py
           python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py
-          python3 -B -m unittest discover -s fleet/enforcement -p test_readiness.py
+          python3 -B -m unittest discover -s fleet/tests -p test_readiness.py
 
       - name: Compare selections with approved placement
         env:
