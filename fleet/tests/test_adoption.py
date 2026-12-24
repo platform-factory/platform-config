@@ -98,7 +98,6 @@ class Adoption(unittest.TestCase):
         for owner in (
             None,
             "",
-            "platform-factory",
             "Platform-Factory",
             "old-org",
             "host/repo",

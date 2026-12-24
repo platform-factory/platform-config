@@ -422,6 +422,40 @@ class Fleet(unittest.TestCase):
         )
         self.assertNotIn("automated", spec["syncPolicy"])
 
+    def test_follow_main(self):
+        tracked = dict(RELEASE, revision="main", image=IMAGE.split("@")[0])
+        for env, overlay in (
+            ("development", "dev"),
+            ("staging", "staging"),
+            ("production", "prod"),
+        ):
+            with self.subTest(environment=env):
+                path = CHART / f"values-{env}.yaml" if env != "development" else None
+                docs = render(
+                    dict(placement(env), releases=[dict(tracked, environment=env)]),
+                    value_file=path,
+                )
+                (app,) = select(docs, "Application")
+                self.assertEqual(app["spec"]["source"]["targetRevision"], "main")
+                self.assertEqual(app["spec"]["source"]["path"], "k8s/" + overlay)
+                self.assertEqual(
+                    app["spec"]["syncPolicy"]["automated"], {"selfHeal": True}
+                )
+        # A tag with a pinned revision, a digest with main and repeated Jobs are refused.
+        for bad in (
+            dict(RELEASE, image=tracked["image"]),
+            dict(tracked, image=IMAGE),
+            dict(tracked, image=tracked["image"] + ":latest"),
+            dict(tracked, revision="feature"),
+            dict(tracked, profile="job"),
+            dict(tracked, profile="cronjob"),
+        ):
+            with self.subTest(release=bad):
+                render(
+                    dict(BASE, approvedDomains=[bound_domain(DOMAIN, [bad])], releases=[bad]),
+                    invalid=True,
+                )
+
     def test_linked_workload_service_account(self):
         email = "hello-world@example-dev-orders.iam.gserviceaccount.com"
         objects = render(

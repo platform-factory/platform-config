@@ -39,6 +39,31 @@ class Admission(unittest.TestCase):
                     ]
                 check_resources(rendered, objects)
 
+    def test_release_tag_admission(self):
+        repo = IMAGE.split("@")[0]
+        release = dict(RELEASE, revision="main", image=repo)
+        docs = render(dict(BASE, releases=[release]))
+        policy = next(
+            d["spec"]
+            for d in select(docs, "ValidatingAdmissionPolicy")
+            if d["metadata"]["name"].startswith("deployments.")
+        )
+        tag = ":a1b2c3d4e5f6-20260101T090000Z"
+        for image, allowed in (
+            (repo + tag, True),
+            (repo + ":latest", False),
+            (repo, False),
+            (repo + "-other" + tag, False),
+            (repo + ":x/evil" + tag, False),
+            ("registry.invalid/hello-world" + tag, False),
+            (IMAGE, False),
+        ):
+            with self.subTest(image=image):
+                objects, pod = fixture("http", "hello-world", "orders", IMAGE)
+                pod["containers"][0]["image"] = image
+                deployment = next(o for o in objects if o["kind"] == "Deployment")
+                self.assertEqual(permitted(policy, deployment), allowed)
+
     def test_batch_and_worker_admission(self):
         entries = [
             registration("process", "worker", 200),

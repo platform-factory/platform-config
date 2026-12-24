@@ -93,6 +93,18 @@ platform.thecloudgeek.io/domain: {{ .domain | quote }}
 platform.thecloudgeek.io/environment: {{ .environment }}
 {{- end -}}
 
+{{/*
+A release pinned to a digest must match it exactly. A release that follows main
+may run any release tag from its own image repository.
+*/}}
+{{- define "fleet.approvedImage" -}}
+{{- $approved := printf "variables.images[%s]" . -}}
+{{- $image := "variables.pod.containers[0].image" -}}
+({{ $approved }}.contains("@") ? {{ $image }} == {{ $approved }} :
+  {{ $image }}.startsWith({{ $approved }} + ":") &&
+  {{ $image }}.matches("^[^:@]+:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$"))
+{{- end -}}
+
 {{- define "fleet.stateless" -}}
 - expression: >-
     has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&

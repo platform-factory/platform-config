@@ -47,8 +47,8 @@ def verify_selection(env, path, handoff, owner):
         name = app["metadata"]["name"]
         spec = app["spec"]
         source = spec["source"]
-        if "automated" in spec["syncPolicy"]:
-            raise ValueError("Automatic sync is disabled for adopter installations")
+        if ("automated" in spec["syncPolicy"]) != (source["targetRevision"] == "main"):
+            raise ValueError("Only a workload that follows main syncs automatically")
         if spec["project"] == "default":
             if source["repoURL"] != f"https://github.com/{owner}/platform-config.git":
                 raise ValueError("Wrong controller source")
