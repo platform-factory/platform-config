@@ -4,7 +4,7 @@ The [fleet chart](dev/) is shared across environments. A fresh installation sele
 
 ## Handoff
 
-Management supplies the four fields below from a trusted registration snapshot. This example creates a placement for one domain with no GitOps application. Use the adopter’s lowercase GitHub owner and real project IDs. The `platform-factory` owner is refused.
+Management supplies the four fields below from a trusted registration snapshot. This example creates a placement for one domain with no GitOps application. Use the adopter’s lowercase GitHub owner and real project IDs.
 
 ```yaml
 gitOwner: example-enterprise
@@ -20,7 +20,7 @@ approvedDomains:
 
 Leave the release selection in the environment file. Each approved domain must have an explicit list of bindings. For a registered workload the entry contains its name, profile, numeric repository ID as a string, exact `owner/name` repository, registry revision and registration revision. Each revision is a full commit. The chart rejects foreign origins and mixed registry snapshots. Selection requires a matching binding and domain. Keep the approved identity outside the proposed workload.
 
-Workload Git sources use `https://github.com/<gitOwner>/<workload>`. Controller and telemetry configuration uses `https://github.com/<gitOwner>/platform-config.git`. The root and each child source need a reviewed revision. Workload and controller applications require manual sync. Credentials for private reads and trust in the reviewed source must be supplied separately. Rendering exercises neither.
+Workload Git sources use `https://github.com/<gitOwner>/<workload>`. Controller and telemetry configuration uses `https://github.com/<gitOwner>/platform-config.git`. The root and each controller need a reviewed revision and a manual sync. A workload can [follow its own main branch](#follow-main) and sync by itself. Credentials for private reads and trust in the reviewed source must be supplied separately. Rendering exercises neither.
 
 | Management environment | Additional Helm value file | Workload path | Platform project suffix |
 |---|---|---|---|
@@ -34,7 +34,27 @@ Each approved domain gets a namespace, restricted Pod Security, quotas, ingress 
 
 Adding a verified `groupEmail` on a domain binds only an observation role in that namespace. Omitting it creates no human role or binding on an empty cluster. Management must configure group discovery and independent domain-project permissions. The Role grants no writes, Secret reads, exec or port forwarding. The platform operator performs the private smoke check. The [observer trial](https://github.com/platform-factory/platform-config/pull/63) verified the role with synthetic group membership in a temporary namespace. It did not verify real Google group membership.
 
-## Release one workload
+## Follow main
+
+Use this for a service whose own repository decides what runs. Register it once and later releases need no change here.
+
+```yaml
+releases:
+  - environment: development
+    domain: booking
+    name: booking-api
+    profile: http
+    repositoryId: "12345"
+    revision: main
+    image: "us-central1-docker.pkg.dev/example-dev-platform/workloads/booking-api"
+    approved: true
+```
+
+Argo CD watches `k8s/dev`, `k8s/staging` or `k8s/prod` on the service's `main` branch and applies every change. It also undoes manual edits in the cluster. Set `revision` to `main` and leave the tag and digest off `image`. Only the `http` and `worker` profiles can follow main, because an automatic sync could run a Job twice.
+
+The cluster accepts any image from that repository path with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`. It refuses other tags, other repositories and digests. This is looser than a pinned release: whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
+
+## Release one workload at a pinned digest
 
 Use the approved build workflow to obtain an image and its scan result. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs independent peer approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
 
@@ -105,8 +125,8 @@ Each approved domain can contain multiple independently pinned repositories. Use
 
 | Profile | Allowed namespaced resources | Sync in all environments |
 |---|---|---|
-| `http` | Deployment and matching private ClusterIP Service | Manual after release approval |
-| `worker` | Deployment | Manual after release approval |
+| `http` | Deployment and matching private ClusterIP Service | Automatic when following main, otherwise manual |
+| `worker` | Deployment | Automatic when following main, otherwise manual |
 | `job` | Job | Manual to prevent accidental repeat execution |
 | `cronjob` | CronJob | Manual after release approval |
 
