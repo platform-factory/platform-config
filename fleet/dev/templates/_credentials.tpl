@@ -58,7 +58,7 @@ spec:
         variables.pod.serviceAccountName in variables.images &&
         object.metadata.labels["app.kubernetes.io/name"] == variables.pod.serviceAccountName &&
         variables.pod.containers.size() == 1 &&
-        variables.pod.containers[0].image == variables.images[variables.pod.serviceAccountName] &&
+        {{- include "fleet.approvedImage" "variables.pod.serviceAccountName" | nindent 8 }} &&
         request.userInfo.username in ["system:kube-controller-manager",
           "system:serviceaccount:kube-system:replicaset-controller",
           "system:serviceaccount:kube-system:job-controller"] &&

@@ -49,8 +49,8 @@ spec:
         object.metadata.name in variables.images &&
         variables.pod.serviceAccountName == object.metadata.name &&
         variables.pod.containers.size() == 1 &&
-        variables.pod.containers[0].image == variables.images[object.metadata.name]
-      message: Request the registered workload identity and approved image digest.
+        {{- include "fleet.approvedImage" "object.metadata.name" | nindent 8 }}
+      message: Request the registered workload identity and an approved image digest or release tag.
     {{- include "fleet.credentials" $secrets | nindent 4 }}
     {{- if gt (len $images) 1 }}
     - expression: >-

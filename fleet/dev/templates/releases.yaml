@@ -74,6 +74,11 @@ spec:
     targetRevision: {{ .revision | quote }}
     path: k8s/{{ include "fleet.overlay" $ }}
   syncPolicy:
+    {{- if eq .revision "main" }}
+    # The service repository decides what runs. A merge there is the release.
+    automated:
+      selfHeal: true
+    {{- end }}
     syncOptions:
       - FailOnSharedResource=true
 {{- end }}

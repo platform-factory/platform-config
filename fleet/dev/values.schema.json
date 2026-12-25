@@ -69,8 +69,7 @@
     "gitOwner": {
       "type": "string",
       "maxLength": 39,
-      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
-      "not": {"const": "platform-factory"}
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
     },
     "environment": {"enum": ["development", "staging", "production"]},
     "releaseEnvironment": {"enum": ["development", "staging", "production"]},
@@ -166,11 +165,17 @@
           "name": {"$ref": "#/definitions/name"},
           "profile": {"enum": ["http", "worker", "job", "cronjob"]},
           "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
-          "revision": {"$ref": "#/definitions/revision"},
+          "revision": {"anyOf": [{"const": "main"}, {"$ref": "#/definitions/revision"}]},
           "approved": {"const": true},
-          "image": {"type": "string", "pattern": "^(ghcr[.]io/platform-factory|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+)/[a-z0-9-]+@sha256:[0-9a-f]{64}$"},
+          "image": {"type": "string", "pattern": "^(ghcr[.]io/platform-factory|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+)/[a-z0-9-]+(@sha256:[0-9a-f]{64})?$"},
           "serviceAccountEmail": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+[.]iam[.]gserviceaccount[.]com$"}
-        }
+        },
+        "if": {"properties": {"revision": {"const": "main"}}},
+        "then": {"properties": {
+          "image": {"pattern": "^[^@]+$"},
+          "profile": {"enum": ["http", "worker"]}
+        }},
+        "else": {"properties": {"image": {"pattern": "@sha256:"}}}
       }
     }
   }
