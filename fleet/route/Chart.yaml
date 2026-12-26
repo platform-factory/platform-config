@@ -1,0 +1,5 @@
+apiVersion: v2
+name: public-route
+description: Turn one edge-config route file into a public HTTPS address.
+type: application
+version: 0.1.0

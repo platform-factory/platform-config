@@ -1,0 +1,2 @@
+# The route file supplies host, service, port and optionally path.
+# The fleet chart supplies platform. Neither has a default here.

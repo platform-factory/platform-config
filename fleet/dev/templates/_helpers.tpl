@@ -10,6 +10,9 @@
   {{- if and .Values.controllers (or .Values.controllerRevision (ne .Values.controllers.environment $env) (empty .Values.platformProjectId)) -}}
     {{- fail "controller pins require a matching provisioned environment and an empty legacy pin" -}}
   {{- end -}}
+  {{- if and .Values.publicRoutes (or (ne $env "production") (empty .Values.platformProjectId)) -}}
+    {{- fail "only a provisioned production environment serves public routes" -}}
+  {{- end -}}
   {{- $suffix := printf "-%s-platform" (include "fleet.overlay" .) -}}
   {{- if and .Values.platformProjectId (not (hasSuffix $suffix .Values.platformProjectId)) -}}
     {{- fail "platform project does not match the selected environment" -}}

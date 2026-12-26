@@ -30,7 +30,7 @@ Workload Git sources use `https://github.com/<gitOwner>/<workload>`. Controller 
 
 A domain project replaces the final `platform` suffix with its domain name. A mismatched environment, project, release file or individual release fails rendering. The management installer selects the staging or production file explicitly. Startup of optional controllers is independent of release selection.
 
-Each approved domain gets a namespace, restricted Pod Security, quotas, ingress and egress denial, and narrow DNS and GKE metadata egress. There is no ingress, public listener or database access by default. A domain without a release rejects Deployments and Services. Kubernetes 1.31 or later with [validating admission policies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) and enforced NetworkPolicy is required.
+Each approved domain gets a namespace, restricted Pod Security, quotas, ingress and egress denial, and narrow DNS and GKE metadata egress. There is no ingress, public listener or database access by default. Production can add [public web addresses](#public-web-addresses). A domain without a release rejects Deployments and Services. Kubernetes 1.31 or later with [validating admission policies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) and enforced NetworkPolicy is required.
 
 Adding a verified `groupEmail` on a domain binds only an observation role in that namespace. Omitting it creates no human role or binding on an empty cluster. Management must configure group discovery and independent domain-project permissions. The Role grants no writes, Secret reads, exec or port forwarding. The platform operator performs the private smoke check. The [observer trial](https://github.com/platform-factory/platform-config/pull/63) verified the role with synthetic group membership in a temporary namespace. It did not verify real Google group membership.
 
@@ -55,6 +55,25 @@ Argo CD watches `k8s/dev`, `k8s/staging` or `k8s/prod` on the service's `main` b
 The cluster accepts any image from that repository path with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`. It refuses other tags, other repositories and digests. This is looser than a pinned release: whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
 
 In production, switch on an approval rule for `k8s/prod` and `k8s/base` in the service repository before registering it here. [Hello World](https://github.com/platform-factory/hello-world#approve-production-releases) has an example. This chart cannot check that the rule is on.
+
+## Public web addresses
+
+Management can supply a fifth field, `publicRoutes`, for production only. Rendering fails in any other environment.
+
+```yaml
+publicRoutes:
+  domain: example.org
+  revision: "0123456789abcdef0123456789abcdef01234567"
+```
+
+The chart then adds one HTTPS [Gateway](dev/templates/public.yaml) for `*.example.org` and an Argo CD ApplicationSet, which creates one Application per route file. It reads `external/<domain>/*.yaml` on the `main` branch of [edge-config](https://github.com/platform-factory/edge-config) for approved domains only. The [route chart](route/) renders each file at `revision`, the same commit as the cluster's root. Each route gets:
+
+- An HTTPRoute for `<host>.example.org`.
+- The Cloud Armor web firewall.
+- A health check on `/healthz`.
+- A network rule that admits Google's load balancers to that service on port 8080.
+
+A merge in edge-config takes effect without a change here. These resources have only been rendered offline. The live run will test them on GKE.
 
 ## Release one workload at a pinned digest
 
@@ -82,6 +101,7 @@ From the repository root with Helm 3, Python 3.11+, PyYAML and cel-python availa
 helm lint fleet/dev
 python3 -B fleet/tests/check.py
 python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
+python3 -B -m unittest discover -s fleet/tests -p test_public_access.py
 python3 -B fleet/tests/selected.py
 ```
 
@@ -101,7 +121,7 @@ In [values-staging.yaml](dev/values-staging.yaml), keep `releaseEnvironment: sta
 
 The installer and child root must leave pruning disabled. A change removing a declaration retains old resources, including an earlier group binding. Revoke grants explicitly on removal and verify effective access. For a group transfer, change the subject in place. For rollback restore the previous approved release revision and digest together.
 
-This chart does not install a public gateway, service mesh, database or custom telemetry backend. The domain baseline permits only infrastructure egress. Optional collectors require scoped telemetry settings. Keep additional write grants out of application namespaces.
+This chart does not install a service mesh, database or custom telemetry backend. The domain baseline permits only infrastructure egress. Optional collectors require scoped telemetry settings. Keep additional write grants out of application namespaces.
 
 ## Private traffic tests
 

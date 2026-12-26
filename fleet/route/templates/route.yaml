@@ -1,0 +1,85 @@
+{{- if ne .Values.platform.domain .Release.Namespace }}
+{{- fail "a route renders only into its own domain's namespace" }}
+{{- end }}
+{{- $labels := dict "platform.thecloudgeek.io/domain" .Values.platform.domain "platform.thecloudgeek.io/route" .Values.platform.route }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ .Values.platform.route }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: external
+      namespace: edge
+      sectionName: https
+  hostnames:
+    - {{ printf "%s.%s" .Values.host .Values.platform.publicDomain | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .Values.path | default "/" | quote }}
+      # Kubernetes adds group, kind and weight itself. Leaving them out makes
+      # Argo CD report this route as out of sync forever.
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ .Values.service }}
+          port: {{ .Values.port }}
+          weight: 1
+---
+# Every public route gets the web firewall. A route file cannot turn it off.
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: {{ .Values.service }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  default:
+    securityPolicy: {{ .Values.platform.securityPolicy }}
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ .Values.service }}
+---
+# The http profile answers /healthz. Google checks / unless told otherwise.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: {{ .Values.service }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /healthz
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ .Values.service }}
+---
+# The domain denies all incoming traffic. This admits Google's load balancers
+# to this one service. https://cloud.google.com/load-balancing/docs/firewall-rules
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "public-%s" .Values.service }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Values.service }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 35.191.0.0/16}
+        - ipBlock: {cidr: 130.211.0.0/22}
+      ports:
+        - {protocol: TCP, port: 8080}
