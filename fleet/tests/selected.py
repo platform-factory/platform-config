@@ -28,6 +28,7 @@ def verify_selection(env, path, handoff, owner):
         or "gitOwner" in release
         or release.get("platformProjectId", "") != ""
         or release.get("approvedDomains", []) != []
+        or "publicRoutes" in release
     ):
         raise ValueError("Release file cannot override installation placement")
     if handoff is None:
@@ -35,7 +36,7 @@ def verify_selection(env, path, handoff, owner):
             raise ValueError(f"Missing management handoff for {env}")
         handoff = {"environment": env}
     elif (
-        set(handoff) != FIELDS
+        set(handoff) - {"publicRoutes"} != FIELDS
         or handoff["environment"] != env
         or handoff["gitOwner"] != owner
         or not owner

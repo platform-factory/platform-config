@@ -1,0 +1,127 @@
+{{- /*
+The public entry point, rendered only when management supplies publicRoutes.
+Management creates the address, certificate map and Cloud Armor policy, all
+named <environment>-edge. Each file under external/<domain>/ in edge-config
+becomes one public address.
+*/ -}}
+{{- with .Values.publicRoutes }}
+{{- $edge := printf "%s-edge" (include "fleet.overlay" $) }}
+{{- $github := printf "https://github.com/%s" $.Values.gitOwner }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: edge
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: external
+  namespace: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    networking.gke.io/certmap: {{ $edge }}
+spec:
+  gatewayClassName: gke-l7-global-external-managed
+  addresses:
+    - type: NamedAddress
+      value: {{ $edge }}
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: {{ printf "*.%s" .domain | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              # Only an approved domain's namespace carries this label.
+              - key: platform.thecloudgeek.io/domain
+                operator: Exists
+{{- if $.Values.approvedDomains }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: edge
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - {{ $github }}/edge-config.git
+    - {{ $github }}/platform-config.git
+  destinations:
+    {{- range $.Values.approvedDomains }}
+    - namespace: {{ .name | quote }}
+      server: https://kubernetes.default.svc
+    {{- end }}
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute}
+    - {group: networking.gke.io, kind: GCPBackendPolicy}
+    - {group: networking.gke.io, kind: HealthCheckPolicy}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: edge
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: {{ $github }}/edge-config.git
+        revision: main
+        files:
+          {{- range $.Values.approvedDomains }}
+          - path: {{ printf "external/%s/*.yaml" .name | quote }}
+          {{- end }}
+  template:
+    metadata:
+      name: {{ `edge-{{ index .path.segments 1 }}-{{ trimSuffix ".yaml" .path.filename }}` | squote }}
+      # Removing a route file removes the public address.
+      finalizers: [resources-finalizer.argocd.argoproj.io]
+    spec:
+      project: edge
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: {{ `{{ index .path.segments 1 }}` | squote }}
+      sources:
+        - repoURL: {{ $github }}/platform-config.git
+          targetRevision: {{ .revision | quote }}
+          path: fleet/route
+          helm:
+            valueFiles:
+              - {{ `$routes/{{ .path.path }}/{{ .path.filename }}` | squote }}
+            # These win over anything written in the route file.
+            valuesObject:
+              platform:
+                domain: {{ `{{ index .path.segments 1 }}` | squote }}
+                route: {{ `{{ trimSuffix ".yaml" .path.filename }}` | squote }}
+                publicDomain: {{ .domain | quote }}
+                securityPolicy: {{ $edge }}
+        - repoURL: {{ $github }}/edge-config.git
+          targetRevision: main
+          ref: routes
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+          - FailOnSharedResource=true
+{{- end }}
+{{- end }}
