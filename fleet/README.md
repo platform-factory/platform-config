@@ -1,6 +1,6 @@
 # Workload cluster placement
 
-The [fleet chart](dev/) is shared across environments. A fresh installation selects no example workload, add-on or upstream repository. Production uses the same chart and rules as staging. It stays empty until a release is registered in [values-production.yaml](dev/values-production.yaml).
+The [fleet chart](dev/) is shared across environments. It selects no add-on by default. The three environment files register one workload, this project's own Hello World. In a fork, set `releases` to `[]` in each file until you register your own service. Production uses the same chart and rules as staging.
 
 ## Handoff
 
@@ -109,7 +109,7 @@ For nonempty selections, supply the matching four-field handoffs in `PF_FLEET_HA
 
 The selection check renders each environment and compares all application sources with their registered placement. It does not fetch a private workload, authenticate a reviewer, verify a signed image, compare historical promotion evidence or issue deployment authority. Require independent protected checks on the actual overlay, credentials, signatures and previous release before a live sync.
 
-The original Orders release selections and controller pin are historical and live under [test fixtures](tests/fixtures/). The release gate that replayed them is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
+The first digest-pinned Orders releases and controller pin are historical and live under [test fixtures](tests/fixtures/). The release gate that replayed them is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
 
 ### Preserve the development source through staging and rollback
 

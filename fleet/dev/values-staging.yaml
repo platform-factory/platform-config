@@ -1,3 +1,13 @@
 releaseEnvironment: staging
 controllerRevision: ""
-releases: []
+# Hello World's own repository decides what runs. This entry only lets it deploy.
+# In a fork, set releases to [] until you register your own service.
+releases:
+  - environment: staging
+    domain: orders
+    name: hello-world
+    profile: http
+    repositoryId: "1495124721"
+    revision: main
+    image: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads/hello-world
+    approved: true

@@ -4,11 +4,12 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-[[ ( $# == 2 || $# == 3 ) && -n $1 ]] || fail "Usage: $0 CONTEXT PLATFORM_PROJECT_ID [development|staging]"
+[[ ( $# == 2 || $# == 3 ) && -n $1 ]] || fail "Usage: $0 CONTEXT PLATFORM_PROJECT_ID [development|staging|production]"
 environment=${3:-development}
 case "$environment" in
   development) overlay=dev; file=values.yaml ;;
   staging) overlay=staging; file="values-staging.yaml" ;;
+  production) overlay=prod; file="values-production.yaml" ;;
   *) fail "Unsupported smoke-test environment" ;;
 esac
 [[ $2 =~ ^[a-z][a-z0-9-]+-${overlay}-platform$ ]] || fail "Unexpected platform project"
@@ -32,33 +33,43 @@ if r.get("environment", "development") != sys.argv[2]:
     sys.exit("Wrong workload environment")
 print(json.dumps(r))' "$values" "$environment")
 jq -e '.approved == true and .domain == "orders" and .name == "hello-world" and
-  .serviceAccountEmail == null and (.revision | test("^[a-f0-9]{40}$")) and
-  (.image | test("@sha256:[a-f0-9]{64}$"))' <<<"$release" >/dev/null || fail "Invalid pilot release"
+  .serviceAccountEmail == null and .revision == "main" and
+  (.image | test("^[^:@]+$"))' <<<"$release" >/dev/null || fail "Invalid Hello World release"
 
 verify() {
   local namespace=$1 predicate=$2
   shift 2
   "${k[@]}" -n "$namespace" get "$@" -o json --request-timeout=20s |
     jq -e --argjson r "$release" --arg project "$project" --arg orders "$orders" \
-      --arg environment "$environment" --arg overlay "$overlay" \
-      "$predicate" >/dev/null || fail "Verification failed for $namespace $*"
+      --arg environment "$environment" --arg overlay "$overlay" --arg file "$file" \
+      --arg image "${image:-}" "$predicate" >/dev/null || fail "Verification failed for $namespace $*"
 }
 healthy='.status.sync.status == "Synced" and .status.health.status == "Healthy" and
   .spec.destination.server == "https://kubernetes.default.svc"'
 verify argocd "$healthy"' and .spec.destination.namespace == "argocd" and
   .spec.source.repoURL == "https://github.com/platform-factory/platform-config.git" and
-  .spec.source.path == "fleet/dev" and .spec.source.targetRevision == "main" and
-  ((.spec.source.helm.valueFiles // []) == (if $overlay == "dev" then [] else ["values-staging.yaml"] end)) and
+  .spec.source.path == "fleet/dev" and (.spec.source.targetRevision | test("^[a-f0-9]{40}$")) and
+  ((.spec.source.helm.valueFiles // []) == (if $overlay == "dev" then [] else [$file] end)) and
   (.spec.source.helm.valuesObject | .platformProjectId == $project and .environment == $environment
     and any(.approvedDomains[]; .name == "orders" and .projectId == $orders and .ready == true))' \
   applications.argoproj.io/workload-root
 verify argocd "$healthy"' and .spec.destination.namespace == "orders" and
   .spec.source.repoURL == "https://github.com/platform-factory/hello-world" and
   .spec.source.path == ("k8s/" + $overlay) and .spec.source.targetRevision == $r.revision and
-  .status.sync.revision == $r.revision and
+  (.status.sync.revision | test("^[a-f0-9]{40}$")) and .spec.syncPolicy.automated.selfHeal == true and
   .metadata.annotations["platform.thecloudgeek.io/image"] == $r.image and
   .metadata.annotations["platform.thecloudgeek.io/repository-id"] == $r.repositoryId' \
   applications.argoproj.io/orders-hello-world
+
+# Hello World's repository names the release. Read it at the commit Argo CD deployed.
+commit=$("${k[@]}" -n argocd get applications.argoproj.io/orders-hello-world \
+  -o 'jsonpath={.status.sync.revision}' --request-timeout=20s)
+overlay_url="https://raw.githubusercontent.com/platform-factory/hello-world/$commit/k8s/$overlay/kustomization.yaml"
+image=$(curl -q -fsS --max-time 15 "$overlay_url" | "${PYTHON:-python3}" -c 'import sys,yaml
+(i,) = yaml.safe_load(sys.stdin)["images"]
+print(i["newName"] + ":" + i["newTag"])') || fail "Could not read the release at $commit"
+[[ $image == "$(jq -r .image <<<"$release")":* ]] || fail "Unexpected image repository $image"
+
 verify orders '.metadata.annotations["platform.thecloudgeek.io/domain-project"] == $orders and
   .metadata.labels["platform.thecloudgeek.io/environment"] == $environment and
   .metadata.annotations["platform.thecloudgeek.io/platform-project"] == $project' namespace/orders
@@ -71,12 +82,12 @@ verify orders '.spec.type == "ClusterIP" and .spec.clusterIP and .spec.clusterIP
   (.spec.externalIPs | length) == 0 and .spec.selector["app.kubernetes.io/name"] == "hello-world"' \
   service/hello-world
 verify orders '.status.availableReplicas == 1 and .spec.replicas == 1 and
-  .spec.template.spec.containers[0].image == $r.image' deployment/hello-world
+  .spec.template.spec.containers[0].image == $image' deployment/hello-world
 verify orders '[.items[] | select(.metadata.deletionTimestamp == null)] | length == 1 and
   (.[0] | .status.phase == "Running" and .spec.serviceAccountName == "hello-world" and
-    .spec.automountServiceAccountToken == false and .spec.containers[0].image == $r.image and
+    .spec.automountServiceAccountToken == false and .spec.containers[0].image == $image and
     (.status.containerStatuses[0] | .ready == true and .state.running != null and
-      (.imageID | endswith($r.image | split("@")[1]))))' pods -l app.kubernetes.io/name=hello-world
+      (.imageID | startswith($r.image + "@sha256:"))))' pods -l app.kubernetes.io/name=hello-world
 for resource in deployments services; do
   verify orders '.status.observedGeneration != null and .status.observedGeneration == .metadata.generation and
     (.status.typeChecking.expressionWarnings | length) == 0' \
@@ -104,4 +115,17 @@ done
 [[ -n $port ]] || fail "Port-forward timed out"
 fetch() { curl -q --noproxy '*' -fsS --max-time 5 "http://127.0.0.1:$port$1"; }
 [[ $(fetch /healthz) == Healthy && $(fetch /) == 'Hello, World!' ]] || fail "HTTP check failed"
-jq -r '"Verified orders/hello-world \(.revision) \(.image). Check direct cloud IAM separately."' <<<"$release"
+
+if [[ $environment == production ]]; then
+  domain=$("${k[@]}" -n argocd get applications.argoproj.io/workload-root \
+    -o 'jsonpath={.spec.source.helm.valuesObject.publicRoutes.domain}' --request-timeout=20s)
+  [[ -n $domain ]] || fail "Production has no public domain"
+  public=$(curl -q -fsS --max-time 15 "https://hello-world.$domain/") || fail "Public address did not answer"
+  [[ $public == 'Hello, World!' ]] || fail "Unexpected answer from the public address"
+  # The firewall refuses this SQL injection test. A 200 means it is not attached.
+  blocked=$(curl -q -sS --max-time 15 -o /dev/null -w '%{http_code}' \
+    "https://hello-world.$domain/?id=1%27%20OR%20%271%27=%271") || fail "Firewall check did not answer"
+  [[ $blocked == 403 ]] || fail "Expected the web firewall to refuse the request, got $blocked"
+  echo "Verified https://hello-world.$domain"
+fi
+echo "Verified orders/hello-world $image from $commit. Check direct cloud IAM separately."
