@@ -1,6 +1,6 @@
 # Workload cluster placement
 
-The [fleet chart](dev/) is shared across environments. A fresh installation selects no example workload, add-on or upstream repository. This local candidate can render a production request. Production remains inactive until a separately authorized and independently reviewed release.
+The [fleet chart](dev/) is shared across environments. A fresh installation selects no example workload, add-on or upstream repository. Production uses the same chart and rules as staging. It stays empty until a release is registered in [values-production.yaml](dev/values-production.yaml).
 
 ## Handoff
 
@@ -54,9 +54,11 @@ Argo CD watches `k8s/dev`, `k8s/staging` or `k8s/prod` on the service's `main` b
 
 The cluster accepts any image from that repository path with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`. It refuses other tags, other repositories and digests. This is looser than a pinned release: whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
 
+In production, switch on an approval rule for `k8s/prod` and `k8s/base` in the service repository before registering it here. [Hello World](https://github.com/platform-factory/hello-world#approve-production-releases) has an example. This chart cannot check that the rule is on.
+
 ## Release one workload at a pinned digest
 
-Use the approved build workflow to obtain an image and its scan result. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs independent peer approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
+Use the approved build workflow to obtain an image and its scan result. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs a second person's approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
 
 Record the numeric GitHub repository ID from the verified registration and compare it with the current repository. Stop on any mismatch or replacement. This example requires a corresponding binding for the workload in the management handoff. Substitute the reviewed revision and image digest.
 
