@@ -44,7 +44,7 @@ class Adoption(unittest.TestCase):
             with self.subTest(environment=env):
                 handoff, releases = trial(env, overlay)
                 path = None if env == "development" else CHART / f"values-{env}.yaml"
-                initial = render(handoff, value_file=path)
+                initial = render(dict(handoff, releases=[]), value_file=path)
                 self.assertEqual(select(initial, "Application"), [])
                 self.assertEqual(
                     {ns["metadata"]["name"] for ns in select(initial, "Namespace")},

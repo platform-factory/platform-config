@@ -287,7 +287,7 @@ class Fleet(unittest.TestCase):
 
     def test_empty_root(self):
         # Explicitly empty release selection also works after activation in Git.
-        self.assertEqual(render({}), [])
+        self.assertEqual(render({"releases": []}), [])
 
     def test_ready_domain_no_grant_or_workload_by_default(self):
         objects = render(dict(BASE, releases=[]))
