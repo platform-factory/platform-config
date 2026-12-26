@@ -1,4 +1,5 @@
-# Production requires separate placement approval and a manual workload sync.
+# Registering a workload here lets its k8s/prod folder deploy. The service repository
+# decides who approves each production release.
 releaseEnvironment: production
 controllerRevision: ""
 releases: []
