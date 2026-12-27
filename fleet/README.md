@@ -64,7 +64,14 @@ Management can supply a fifth field, `publicRoutes`, for production only. Render
 publicRoutes:
   domain: example.org
   revision: "0123456789abcdef0123456789abcdef01234567"
+  clientCas:
+    - |
+      -----BEGIN CERTIFICATE-----
+      ...
+      -----END CERTIFICATE-----
 ```
+
+`clientCas` lists one to eight root certificates, each in its own entry. They are public, so never put a private key here. The gateway refuses every connection that does not present a client certificate signed by one of them, so only the proxy that holds one can reach it. Rendering fails without the list. To replace an authority, list the old and new ones together until the proxy uses the new certificate.
 
 The chart then adds one HTTPS [Gateway](dev/templates/public.yaml) for `*.example.org` and an Argo CD ApplicationSet, which creates one Application per route file. It reads `external/<domain>/*.yaml` on the `main` branch of [edge-config](https://github.com/platform-factory/edge-config) for approved domains only. The [route chart](route/) renders each file at `revision`, the same commit as the cluster's root. Each route gets:
 
@@ -73,7 +80,7 @@ The chart then adds one HTTPS [Gateway](dev/templates/public.yaml) for `*.exampl
 - A health check on `/healthz`.
 - A network rule that admits Google's load balancers to that service on port 8080.
 
-A merge in edge-config takes effect without a change here. These resources have only been rendered offline. The live run will test them on GKE.
+A merge in edge-config takes effect without a change here. The [live run](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/live-run.md) ran the gateway and one route on GKE. The [lock test](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/gateway-lock.md) applied the client certificate check by hand on the same gateway. The check has not been synced from this chart yet.
 
 ## Release one workload at a pinned digest
 

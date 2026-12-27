@@ -2,7 +2,8 @@
 The public entry point, rendered only when management supplies publicRoutes.
 Management creates the address, certificate map and Cloud Armor policy, all
 named <environment>-edge. Each file under external/<domain>/ in edge-config
-becomes one public address.
+becomes one public address. The gateway refuses every connection that does not
+present a client certificate signed by one of clientCas.
 */ -}}
 {{- with .Values.publicRoutes }}
 {{- $edge := printf "%s-edge" (include "fleet.overlay" $) }}
@@ -18,6 +19,19 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-5"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+{{- range $index, $ca := .clientCas }}
+---
+# GKE reads one certificate from each ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "edge-client-ca-%d" $index }}
+  namespace: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  ca.crt: {{ $ca | quote }}
+{{- end }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -32,6 +46,17 @@ spec:
   addresses:
     - type: NamedAddress
       value: {{ $edge }}
+  tls:
+    frontend:
+      default:
+        validation:
+          mode: AllowValidOnly
+          caCertificateRefs:
+            {{- range $index, $ca := .clientCas }}
+            - group: ""
+              kind: ConfigMap
+              name: {{ printf "edge-client-ca-%d" $index }}
+            {{- end }}
   listeners:
     - name: https
       protocol: HTTPS
