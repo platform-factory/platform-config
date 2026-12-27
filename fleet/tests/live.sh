@@ -120,12 +120,30 @@ if [[ $environment == production ]]; then
   domain=$("${k[@]}" -n argocd get applications.argoproj.io/workload-root \
     -o 'jsonpath={.spec.source.helm.valuesObject.publicRoutes.domain}' --request-timeout=20s)
   [[ -n $domain ]] || fail "Production has no public domain"
-  public=$(curl -q -fsS --max-time 15 "https://hello-world.$domain/") || fail "Public address did not answer"
-  [[ $public == 'Hello, World!' ]] || fail "Unexpected answer from the public address"
-  # The firewall refuses this SQL injection test. A 200 means it is not attached.
-  blocked=$(curl -q -sS --max-time 15 -o /dev/null -w '%{http_code}' \
-    "https://hello-world.$domain/?id=1%27%20OR%20%271%27=%271") || fail "Firewall check did not answer"
-  [[ $blocked == 403 ]] || fail "Expected the web firewall to refuse the request, got $blocked"
-  echo "Verified https://hello-world.$domain"
+  host=hello-world.$domain
+  # A signed-out visitor must be sent to the sign-in page, not to the service.
+  visitor=$(curl -q -sS --max-time 15 -o /dev/null -w '%{http_code} %{redirect_url}' "https://$host/") ||
+    fail "Public address did not answer"
+  [[ $visitor =~ ^302\ https://[a-z0-9-]+\.cloudflareaccess\.com/ ]] ||
+    fail "Expected a redirect to the sign-in page, got $visitor"
+  address=$("${k[@]}" -n edge get gateway external -o 'jsonpath={.status.addresses[0].value}' --request-timeout=20s)
+  [[ -n $address ]] || fail "The gateway has no address"
+  direct() { curl -q -sS --max-time 15 --resolve "$host:443:$address" "$@"; }
+  # Without the certificate the gateway completes the handshake, then hangs up with no HTTP answer.
+  refused=$(direct -o /dev/null -w '%{http_code} %{time_appconnect}' "https://$host/" 2>/dev/null) || true
+  [[ $refused == "000 "* && $refused != "000 0.000000" ]] ||
+    fail "Expected the gateway to refuse a direct call without a certificate, got $refused"
+  if [[ -n ${EDGE_CLIENT_CERT:-} && -n ${EDGE_CLIENT_KEY:-} ]]; then
+    certificate=(--cert "$EDGE_CLIENT_CERT" --key "$EDGE_CLIENT_KEY")
+    [[ $(direct -f "${certificate[@]}" "https://$host/") == 'Hello, World!' ]] ||
+      fail "Unexpected answer from the service through the gateway"
+    # The firewall refuses this SQL injection test. A 200 means it is not attached.
+    blocked=$(direct "${certificate[@]}" -o /dev/null -w '%{http_code}' \
+      "https://$host/?id=1%27%20OR%20%271%27=%271") || fail "Firewall check did not answer"
+    [[ $blocked == 403 ]] || fail "Expected the web firewall to refuse the request, got $blocked"
+  else
+    echo "Skipped the service and firewall checks. Set EDGE_CLIENT_CERT and EDGE_CLIENT_KEY to run them."
+  fi
+  echo "Verified https://$host"
 fi
 echo "Verified orders/hello-world $image from $commit. Check direct cloud IAM separately."

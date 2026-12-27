@@ -9,7 +9,12 @@ import yaml
 from check import CHART, placement, render, select
 
 DOMAIN = "example.org"
-ROUTES = {"domain": DOMAIN, "revision": "c" * 40}
+# Shaped like a certificate. The chart checks the form and Google checks the content.
+CAS = [
+    "-----BEGIN CERTIFICATE-----\n" + letter * 64 + "\n-----END CERTIFICATE-----\n"
+    for letter in "AB"
+]
+ROUTES = {"domain": DOMAIN, "revision": "c" * 40, "clientCas": CAS}
 PLATFORM = {
     "domain": "orders",
     "route": "hello-world",
@@ -28,10 +33,10 @@ def route(values, namespace="orders"):
 
 
 class Public(unittest.TestCase):
-    def entry(self, environment="production", **kwargs):
+    def entry(self, environment="production", routes=ROUTES, **kwargs):
         path = CHART / f"values-{environment}.yaml"
         return render(
-            dict(placement(environment), releases=[], publicRoutes=ROUTES),
+            dict(placement(environment), releases=[], publicRoutes=routes),
             value_file=path if path.exists() else None, **kwargs,
         )
 
@@ -57,6 +62,46 @@ class Public(unittest.TestCase):
         )
         for kind in ("Gateway", "ApplicationSet", "AppProject"):
             self.assertEqual(select(private, kind), [])
+
+    def test_gateway_refuses_callers_without_a_client_certificate(self):
+        docs = self.entry()
+        (gateway,) = select(docs, "Gateway")
+        names = ["edge-client-ca-0", "edge-client-ca-1"]
+        self.assertEqual(
+            gateway["spec"]["tls"],
+            {"frontend": {"default": {"validation": {
+                "mode": "AllowValidOnly",
+                "caCertificateRefs": [
+                    {"group": "", "kind": "ConfigMap", "name": name} for name in names
+                ],
+            }}}},
+        )
+        # GKE refuses a tls block here, because the certificate map supplies the certificate.
+        self.assertNotIn("tls", gateway["spec"]["listeners"][0])
+        trusted = {
+            d["metadata"]["name"]: d for d in select(docs, "ConfigMap")
+            if d["metadata"]["namespace"] == "edge"
+        }
+        self.assertEqual(sorted(trusted), names)
+
+        def wave(doc):
+            return int(doc["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"])
+
+        for name, ca in zip(names, CAS):
+            self.assertEqual(trusted[name]["data"], {"ca.crt": ca})
+            self.assertLess(wave(trusted[name]), wave(gateway))
+
+    def test_a_public_gateway_needs_a_client_authority(self):
+        key = CAS[0].replace("CERTIFICATE", "PRIVATE KEY")
+        missing = {k: v for k, v in ROUTES.items() if k != "clientCas"}
+        self.entry(routes=missing, invalid=True)
+        for bad in (
+            [], None, CAS[0], [""], ["not a certificate"], [key], [CAS[0] + key],
+            ["".join(CAS)], [CAS[0], CAS[0]],
+            [CAS[0].replace("A" * 64, "A" * n) for n in range(1, 10)],
+        ):
+            with self.subTest(bad=bad):
+                self.entry(routes=dict(ROUTES, clientCas=bad), invalid=True)
 
     def test_routes_reach_only_approved_domains(self):
         docs = self.entry()
