@@ -80,7 +80,7 @@ The chart then adds one HTTPS [Gateway](dev/templates/public.yaml) for `*.exampl
 - A health check on `/healthz`.
 - A network rule that admits Google's load balancers to that service on port 8080.
 
-A merge in edge-config takes effect without a change here. The [live run](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/live-run.md) ran the gateway and one route on GKE. The [lock test](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/gateway-lock.md) applied the client certificate check by hand on the same gateway. The check has not been synced from this chart yet.
+A merge in edge-config takes effect without a change here. The [live run](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/live-run.md) ran the gateway and one route on GKE. The [lock test](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/gateway-lock.md) applied the client certificate check by hand on the same gateway. The check has come from this chart since 27 December 2026.
 
 ## Release one workload at a pinned digest
 
