@@ -76,7 +76,7 @@ publicRoutes:
 The chart then adds one HTTPS [Gateway](dev/templates/public.yaml) for `*.example.org` and an Argo CD ApplicationSet, which creates one Application per route file. It reads `external/<domain>/*.yaml` on the `main` branch of [edge-config](https://github.com/platform-factory/edge-config) for approved domains only. The [route chart](route/) renders each file at `revision`, the same commit as the cluster's root. Each route gets:
 
 - An HTTPRoute for `<host>.example.org`.
-- The Cloud Armor web firewall.
+- The Cloud Armor web firewall, with every request recorded in Google's log.
 - A health check on `/healthz`.
 - A network rule that admits Google's load balancers to that service on port 8080.
 
