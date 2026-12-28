@@ -132,7 +132,13 @@ class Public(unittest.TestCase):
         self.assertEqual(docs["HTTPRoute"]["hostnames"], ["hello-world." + DOMAIN])
         (backend,) = docs["HTTPRoute"]["rules"][0]["backendRefs"]
         self.assertEqual((backend["name"], backend["port"]), ("hello-world", 80))
-        self.assertEqual(docs["GCPBackendPolicy"]["default"]["securityPolicy"], "prod-edge")
+        self.assertEqual(
+            docs["GCPBackendPolicy"]["default"],
+            {
+                "securityPolicy": "prod-edge",
+                "logging": {"enabled": True, "sampleRate": 1000000},
+            },
+        )
         for kind in ("GCPBackendPolicy", "HealthCheckPolicy"):
             self.assertEqual(docs[kind]["targetRef"]["name"], "hello-world")
         self.assertEqual(

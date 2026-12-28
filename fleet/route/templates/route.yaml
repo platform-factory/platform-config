@@ -41,6 +41,11 @@ metadata:
 spec:
   default:
     securityPolicy: {{ .Values.platform.securityPolicy }}
+    # Without this section, attaching a policy turns Google's request log off.
+    # The rate is out of 1,000,000, so this records every request.
+    logging:
+      enabled: true
+      sampleRate: 1000000
   targetRef:
     group: ""
     kind: Service
