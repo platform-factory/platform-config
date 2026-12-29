@@ -1,0 +1,103 @@
+{{- /*
+One platform-apps file, <domain>/<name>.yaml, becomes three objects: the service's
+identity, the Argo CD project that limits what its repository may create, and the
+Argo CD Application that deploys it.
+
+The file is data only. It chooses repositoryId, profile and environments. The
+platform values come from the cluster's own reviewed commit and win over anything
+the file says.
+
+An environment the file does not list gets nothing. Objects that already exist
+there stay until a person removes them: see "Stop a service" in platform-apps.
+*/ -}}
+{{- $p := .Values.platform }}
+{{- $app := printf "%s-%s" $p.domain $p.name }}
+{{- if or (eq $p.name "default") (eq $p.name $p.domain) (gt (len $app) 53) }}
+{{- fail "a service cannot be named default or like its domain, and <domain>-<service> has at most 53 characters" }}
+{{- end }}
+{{- if has $p.environment .Values.environments }}
+{{- $repo := printf "https://github.com/%s/%s" $p.gitOwner $p.name }}
+{{- $keep := "Prune=false,Delete=false" }}
+# The identity the cluster's image rule demands. No ServiceAccount, no pods.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $p.name | quote }}
+  namespace: {{ $p.domain | quote }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $p.name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-options: {{ $keep }}
+    argocd.argoproj.io/sync-wave: "-2"
+    platform.thecloudgeek.io/workload-pool: {{ printf "%s.svc.id.goog" $p.projectId | quote }}
+    platform.thecloudgeek.io/repository-id: {{ .Values.repositoryId | quote }}
+    platform.thecloudgeek.io/domain-project: {{ printf "%s%s" (trimSuffix "platform" $p.projectId) $p.domain | quote }}
+automountServiceAccountToken: false
+---
+# What the service's own repository may create, and where.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: {{ $keep }}
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - {{ $repo | quote }}
+    # Not a limit on charts. It makes Argo CD report the real error when a chart
+    # version does not exist, instead of "not permitted in project".
+    - {{ printf "https://github.com/%s/platform-blueprints/releases/download/*" $p.gitOwner | quote }}
+  destinations:
+    - namespace: {{ $p.domain | quote }}
+      server: https://kubernetes.default.svc
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    {{- if has .Values.profile (list "http" "worker") }}
+    - {group: apps, kind: Deployment}
+    {{- if eq .Values.profile "http" }}
+    - {group: "", kind: Service}
+    {{- end }}
+    {{- else }}
+    - {group: batch, kind: {{ ternary "Job" "CronJob" (eq .Values.profile "job") }}}
+    {{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: {{ $keep }}
+    argocd.argoproj.io/sync-wave: "1"
+    platform.thecloudgeek.io/repository-id: {{ .Values.repositoryId | quote }}
+    platform.thecloudgeek.io/image: {{ printf "%s/%s" $p.registry $p.name | quote }}
+spec:
+  project: {{ $app }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $p.domain | quote }}
+  source:
+    repoURL: {{ $repo | quote }}
+    targetRevision: "main"
+    path: k8s/{{ $p.folder }}
+  syncPolicy:
+    {{- if has .Values.profile (list "http" "worker") }}
+    # The service repository decides what runs. A merge there is the release.
+    automated:
+      selfHeal: true
+    {{- else }}
+    # A person presses sync for each release of a job or cronjob.
+    {{- end }}
+    syncOptions:
+      - FailOnSharedResource=true
+{{- end }}
+{{- define "service.labels" -}}
+platform.thecloudgeek.io/domain: {{ .Values.platform.domain | quote }}
+platform.thecloudgeek.io/environment: {{ .Values.platform.environment }}
+{{- end -}}

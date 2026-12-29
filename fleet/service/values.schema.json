@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["repositoryId", "profile", "environments", "platform"],
+  "additionalProperties": false,
+  "definitions": {
+    "name": {"type": "string", "maxLength": 40, "pattern": "^[a-z]([a-z0-9]*(-[a-z0-9]+)*)?$"},
+    "environment": {"enum": ["development", "staging", "production"]}
+  },
+  "properties": {
+    "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+    "profile": {"enum": ["http", "worker", "job", "cronjob"]},
+    "environments": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/definitions/environment"}},
+    "platform": {
+      "type": "object",
+      "required": ["domain", "name", "environment", "folder", "gitOwner", "projectId", "registry"],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {"$ref": "#/definitions/name"},
+        "name": {"$ref": "#/definitions/name"},
+        "environment": {"$ref": "#/definitions/environment"},
+        "folder": {"enum": ["dev", "staging", "prod"]},
+        "gitOwner": {"type": "string", "maxLength": 39, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
+        "projectId": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"},
+        "registry": {"type": "string", "pattern": "^[a-z0-9.-]+(/[a-z0-9-]+)+$"}
+      }
+    }
+  }
+}
