@@ -1,13 +1,17 @@
 """Check a pinned, trusted Hello World checkout against registry and admission inputs.
 
 Use 'uv run --with PyYAML --with cel-python ...' or install those in a local
-virtual environment. Nothing is deployed. CEL evaluation supplements a later
-server-side admission test on the actual workload cluster.
+virtual environment. Helm downloads the workload chart that the checkout names.
+Nothing is deployed. CEL evaluation supplements a later server-side admission
+test on the actual workload cluster.
 """
 
 import argparse
 import json
+import os
+import shutil
 import subprocess
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -111,6 +115,26 @@ def check_resources(rendered, workload):
         )
 
 
+def render_workload(folder, name, namespace):
+    """Render one environment folder with the chart version it names."""
+    require(
+        (folder / "Chart.yaml").is_file(), f"{folder} has no Chart.yaml to render"
+    )
+    require(
+        not (folder / "kustomization.yaml").exists(),
+        "Argo CD would use kustomization.yaml and ignore Chart.yaml. Remove it",
+    )
+    helm = os.getenv("HELM", "helm")
+    # Helm downloads the chart into the folder, so work on a copy of the checkout.
+    with tempfile.TemporaryDirectory() as temporary:
+        copy = shutil.copytree(folder, Path(temporary) / "workload")
+        subprocess.check_output([helm, "dependency", "update", str(copy)])
+        manifests = subprocess.check_output(
+            [helm, "template", name, str(copy), "--namespace", namespace]
+        )
+    return list(filter(None, yaml.safe_load_all(manifests)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -186,13 +210,13 @@ def main():
         ),
         "Unexpected files under k8s",
     )
-    overlay = {"development": "dev", "staging": "staging", "production": "prod"}[
+    folder = {"development": "dev", "staging": "staging", "production": "prod"}[
         environment
     ]
-    manifests = subprocess.check_output(
-        ["kubectl", "kustomize", str(args.checkout / "k8s" / overlay)]
+    workload = render_workload(
+        args.checkout / "k8s" / folder, release["name"], release["domain"]
     )
-    check_resources(rendered, list(yaml.safe_load_all(manifests)))
+    check_resources(rendered, workload)
     print(
         json.dumps(
             {
