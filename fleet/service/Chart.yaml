@@ -1,0 +1,5 @@
+apiVersion: v2
+name: service
+description: Turn one platform-apps file into a service's identity, limits and Argo CD Application.
+type: application
+version: 0.1.0
