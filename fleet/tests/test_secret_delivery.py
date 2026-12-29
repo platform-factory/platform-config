@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 from check import BASE, DOMAIN, registration, render, select
-from release import permitted
+from release import marked, permitted
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "containers"))
 from review import review
@@ -45,8 +45,8 @@ class SecretDelivery(unittest.TestCase):
                 "secretsRevision": "c" * 40,
                 "observabilityRevision": "d" * 40,
             },
-            releases=entries,
         )
+        self.entries = entries
         self.policies = {
             d["metadata"]["name"].split(".")[0]: d["spec"]
             for d in select(render(self.values), "ValidatingAdmissionPolicy")
@@ -58,8 +58,8 @@ class SecretDelivery(unittest.TestCase):
         render(self.values, invalid=True)
 
     def test_no_undeclared_references(self):
-        for release in self.values["releases"]:
-            name, profile, image = release["name"], release["profile"], release["image"]
+        for entry in self.entries:
+            name, profile, image = entry["name"], entry["profile"], entry["image"]
             names = [name + "-app", name + "-otlp"]
             docs, pod = fixture(profile, name, "orders", image)
             volumes, mounts = references("orders", name, names)
@@ -67,7 +67,7 @@ class SecretDelivery(unittest.TestCase):
             pod["containers"][0]["volumeMounts"] = mounts
             with self.subTest(profile=profile):
                 policy = self.policies[docs[0]["kind"].lower() + "s"]
-                self.assertTrue(permitted(policy, docs[0]))
+                self.assertTrue(permitted(policy, marked(docs[0])))
                 review(
                     yaml.safe_dump_all(docs).encode(),
                     profile,
@@ -99,7 +99,7 @@ class SecretDelivery(unittest.TestCase):
                         image,
                         declarations=names,
                     )
-                self.assertFalse(permitted(policy, docs[0]))
+                self.assertFalse(permitted(policy, marked(docs[0])))
                 self.assertFalse(permitted(self.policies["pods"], generated, user))
                 pod["volumes"][0]["secret"]["secretName"] = names[0]
                 for key, value in (

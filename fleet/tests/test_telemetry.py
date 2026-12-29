@@ -5,7 +5,7 @@ import unittest
 from copy import deepcopy
 
 import yaml
-from check import BASE, CHART, DOMAIN, RELEASE, render, select
+from check import BASE, CHART, DOMAIN, SERVICE, render, render_services, select
 from test_controllers import pins
 
 
@@ -16,10 +16,10 @@ class ProtectedSignals(unittest.TestCase):
             "secure"
         ]
         destinations = settings["destinations"]
-        name = RELEASE["name"]
+        name = SERVICE["name"]
         binding = {
             "name": name,
-            "repositoryId": RELEASE["repositoryId"],
+            "repositoryId": SERVICE["repositoryId"],
             "repository": "example/" + name,
             "profile": "http",
             "registryRevision": "d" * 40,
@@ -91,10 +91,10 @@ class ProtectedSignals(unittest.TestCase):
         updated["controllers"]["telemetry"]["destinations"]["traces"]["host"] = (
             "different.example.org"
         )
-        workload = lambda docs: [
-            x for x in select(docs, "Application") if x["spec"]["project"] != "default"
-        ]
-        self.assertEqual(workload(outputs), workload(render(updated)))
+        self.assertEqual(
+            render_services(render(inputs), SERVICE),
+            render_services(render(updated), SERVICE),
+        )
         for bad in (
             {"host": "http://bad.example.org"},
             {"token": "plaintext"},

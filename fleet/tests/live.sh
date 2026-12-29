@@ -20,21 +20,16 @@ cluster=gke_${project}_us-central1_${overlay}-primary
 [[ $("${k[@]}" config view --minify -o 'jsonpath={.contexts[0].context.cluster}') == "$cluster" ]] ||
   fail "Expected kubeconfig cluster $cluster"
 
-values="$(dirname "$0")/../dev/$file"
+registry=$("${PYTHON:-python3}" -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["workloadRegistry"])' \
+  "$(dirname "$0")/../dev/values.yaml")
+entry=$(curl -q -fsS --max-time 15 https://raw.githubusercontent.com/platform-factory/platform-apps/main/orders/hello-world.yaml) ||
+  fail "Could not read Hello World's file in platform-apps"
 release=$("${PYTHON:-python3}" -c 'import json,sys,yaml
-v = yaml.safe_load(open(sys.argv[1]))
-if v.get("releaseEnvironment", "development") != sys.argv[2]:
-    sys.exit("Wrong release file for selected environment")
-entries = [x for x in v["releases"] if x["name"] == "hello-world" and x["domain"] == "orders"]
-if len(entries) != 1:
-    sys.exit("Expected exactly one approved Orders Hello World release")
-r = entries[0]
-if r.get("environment", "development") != sys.argv[2]:
-    sys.exit("Wrong workload environment")
-print(json.dumps(r))' "$values" "$environment")
-jq -e '.approved == true and .domain == "orders" and .name == "hello-world" and
-  .serviceAccountEmail == null and .revision == "main" and
-  (.image | test("^[^:@]+$"))' <<<"$release" >/dev/null || fail "Invalid Hello World release"
+service = yaml.safe_load(sys.stdin)
+if sys.argv[2] not in service["environments"]:
+    sys.exit("platform-apps does not list Hello World here")
+print(json.dumps({"image": sys.argv[1] + "/hello-world", "revision": "main", "repositoryId": service["repositoryId"]}))' \
+  "$registry" "$environment" <<<"$entry") || fail "Invalid Hello World file"
 
 verify() {
   local namespace=$1 predicate=$2
@@ -58,8 +53,10 @@ verify argocd "$healthy"' and .spec.destination.namespace == "orders" and
   .spec.source.path == ("k8s/" + $overlay) and .spec.source.targetRevision == $r.revision and
   (.status.sync.revision | test("^[a-f0-9]{40}$")) and .spec.syncPolicy.automated.selfHeal == true and
   .metadata.annotations["platform.thecloudgeek.io/image"] == $r.image and
-  .metadata.annotations["platform.thecloudgeek.io/repository-id"] == $r.repositoryId' \
+  .metadata.annotations["platform.thecloudgeek.io/repository-id"] == $r.repositoryId and
+  .metadata.annotations["argocd.argoproj.io/skip-reconcile"] == null' \
   applications.argoproj.io/orders-hello-world
+verify argocd "$healthy" applications.argoproj.io/service-orders-hello-world
 
 # Hello World's repository names the release. Read it at the commit Argo CD deployed.
 commit=$("${k[@]}" -n argocd get applications.argoproj.io/orders-hello-world \
@@ -93,16 +90,18 @@ verify orders '.automountServiceAccountToken == false and
   .metadata.annotations["platform.thecloudgeek.io/workload-pool"] == ($project + ".svc.id.goog")' \
   serviceaccount/hello-world
 verify orders '.spec.type == "ClusterIP" and .spec.clusterIP and .spec.clusterIP != "None" and
-  (.spec.externalIPs | length) == 0 and .spec.selector["app.kubernetes.io/name"] == "hello-world"' \
+  (.spec.externalIPs | length) == 0 and .spec.selector["app.kubernetes.io/name"] == "hello-world" and
+  (.metadata.annotations["argocd.argoproj.io/tracking-id"] | startswith("orders-hello-world:"))' \
   service/hello-world
 verify orders '.status.availableReplicas == 1 and .spec.replicas == 1 and
-  .spec.template.spec.containers[0].image == $image' deployment/hello-world
+  .spec.template.spec.containers[0].image == $image and
+  (.metadata.annotations["argocd.argoproj.io/tracking-id"] | startswith("orders-hello-world:"))' deployment/hello-world
 verify orders '[.items[] | select(.metadata.deletionTimestamp == null)] | length == 1 and
   (.[0] | .status.phase == "Running" and .spec.serviceAccountName == "hello-world" and
     .spec.automountServiceAccountToken == false and .spec.containers[0].image == $image and
     (.status.containerStatuses[0] | .ready == true and .state.running != null and
       (.imageID | startswith($r.image + "@sha256:"))))' pods -l app.kubernetes.io/name=hello-world
-for resource in deployments services; do
+for resource in deployments services jobs cronjobs; do
   verify orders '.status.observedGeneration != null and .status.observedGeneration == .metadata.generation and
     (.status.typeChecking.expressionWarnings | length) == 0' \
     "validatingadmissionpolicy/$resource.orders.platform.thecloudgeek.io"
@@ -112,7 +111,7 @@ if denial=$("${k[@]}" -n orders patch deployment/hello-world --type=json --dry-r
   -p '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"registry.invalid/denied:probe"}]' 2>&1); then
   fail "Unexpected image passed admission"
 fi
-[[ $denial == *deployments.orders.platform.thecloudgeek.io*"approved image digest"* ]] ||
+[[ $denial == *deployments.orders.platform.thecloudgeek.io*"approved image release tag"* ]] ||
   fail "Expected image policy denial, got $denial"
 
 log=$(mktemp)

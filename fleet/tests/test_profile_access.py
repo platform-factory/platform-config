@@ -6,6 +6,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import profile_access as test
+from release import permitted
 
 PROJECT = "example-dev-platform"
 
@@ -59,27 +60,29 @@ class Smoke(unittest.TestCase):
         if kind in test.PROFILES.values():
             self.assertIn("--dry-run=server", args)
             self.assertEqual(meta["namespace"], self.namespace)
-            spec = obj["spec"]
-            if kind == "CronJob":
-                spec = spec["jobTemplate"]["spec"]
-            container = spec["template"]["spec"]["containers"][0]
-            if "envFrom" in container or "rejected" in container["image"]:
-                if self.fault == "allowed":
-                    return obj
-                if self.fault == "other":
-                    raise RuntimeError("Forbidden by RBAC")
-                policy = next(
+            # Judge the object with the installed policy, as the API server would.
+            policy = next(
+                (
                     x
                     for x in self.created
                     if x["kind"] == test.POLICY
                     and x["metadata"]["name"].startswith(kind.lower() + "s.")
-                )
-                index = -1 if "envFrom" in container else (0 if kind == "Deployment" else 1)
-                self.rejected.append(kind)
+                ),
+                None,
+            )
+            refused = [
+                rule["message"]
+                for rule in (policy["spec"]["validations"] if policy else [])
+                if not permitted(dict(policy["spec"], validations=[rule]), obj)
+            ]
+            if refused:
+                if self.fault == "allowed":
+                    return obj
+                if self.fault == "other":
+                    raise RuntimeError("Forbidden by RBAC")
+                self.rejected.append((kind, *refused))
                 raise RuntimeError(
-                    policy["metadata"]["name"]
-                    + " denied request: "
-                    + policy["spec"]["validations"][index]["message"]
+                    policy["metadata"]["name"] + " denied request: " + refused[0]
                 )
             self.positive.append(kind)
             return obj
@@ -131,7 +134,9 @@ class Smoke(unittest.TestCase):
     def test_guarded_policies_and_positive_and_negative_dry_runs(self):
         self.exercise()
         self.assertEqual(self.positive, list(test.PROFILES.values()))
-        self.assertEqual(len(self.rejected), 6)
+        # Each bad object breaks one rule only, so each rule is shown to work.
+        self.assertEqual([len(r) for r in self.rejected], [2] * 6)
+        self.assertEqual(len(set(self.rejected)), 6)
         self.assertFalse(self.live)
 
     def test_no_modification_without_trusted_target_and_permissions(self):

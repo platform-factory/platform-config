@@ -20,7 +20,7 @@ python3 -B fleet/tests/profile_access.py --context "$DEV_CONTEXT" \
   --platform-project "$DEV_PLATFORM_PROJECT" --apply
 ```
 
-The normal live test creates a restricted namespace with a random name and three service accounts with token automount disabled. It submits the policies, bindings and valid Deployment, Job and CronJob manifests using Kubernetes server-side dry run. It creates no RBAC grants, Argo CD objects or executing workloads. A server dry run still requires create permission. This mode checks API acceptance only.
+The normal live test creates a restricted namespace with a random name and three service accounts with token automount disabled. It submits the policies, bindings and valid Deployment, Job and CronJob manifests using Kubernetes server-side dry run. Each manifest carries the ownership mark that Argo CD would write, because the rules refuse one without it. It creates no RBAC grants, Argo CD objects or executing workloads. A server dry run still requires create permission. This mode checks API acceptance only.
 
 For a separate admission check, an operator with permission to create, inspect and delete cluster-level validating policies and bindings can run the following.
 

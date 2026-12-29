@@ -4,14 +4,11 @@ environment: development
 platformProjectId: ""
 approvedDomains: []
 controllerRevision: ""
-# Hello World's own repository decides what runs. This entry only lets it deploy.
-# In a fork, set releases to [] until you register your own service.
-releases:
-  - environment: development
-    domain: orders
-    name: hello-world
-    profile: http
-    repositoryId: "1495124721"
-    revision: main
-    image: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads/hello-world
-    approved: true
+# The services themselves are listed in platform-apps. These two lines are the
+# platform's half. In a fork, use your own registry and commit.
+#
+# Every service image must be <workloadRegistry>/<service name>.
+workloadRegistry: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads
+# The commit of this repository whose fleet/service chart renders each service.
+# Merge a change to that chart first, then name its commit here.
+serviceRevision: "29c217821df3242d1e120a66279008b253eea7c0"

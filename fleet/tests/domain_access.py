@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from check import OWNER, bound_domain, render, select
+from check import OWNER, REGISTRY, bound_domain, render, select
 
 MARK = "platform.thecloudgeek.io/rbac-test"
 RBAC = "rbac.authorization.k8s.io"
@@ -35,7 +35,7 @@ def fixtures():
             "gitOwner": OWNER,
             "platformProjectId": "qa-dev-platform",
             "controllerRevision": "",
-            "releases": [],
+            "workloadRegistry": REGISTRY,
             "approvedDomains": [
                 bound_domain(
                     {"name": name, "projectId": "qa-dev-" + name, "groupEmail": group, "ready": True}, []

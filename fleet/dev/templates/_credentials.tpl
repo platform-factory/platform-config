@@ -51,14 +51,14 @@ spec:
   variables:
     - name: pod
       expression: object.spec
-    - name: images
-      expression: {{ .images | toJson | quote }}
+    - name: registry
+      expression: {{ .registry | toJson | quote }}
   validations:
     - expression: >-
-        variables.pod.serviceAccountName in variables.images &&
         object.metadata.labels["app.kubernetes.io/name"] == variables.pod.serviceAccountName &&
         variables.pod.containers.size() == 1 &&
-        {{- include "fleet.approvedImage" "variables.pod.serviceAccountName" | nindent 8 }} &&
+        (({{ include "fleet.taggedImage" "variables.pod.serviceAccountName" | nindent 10 }}) ||
+         ({{ include "fleet.pinnedImage" "variables.pod.serviceAccountName" | nindent 10 }})) &&
         request.userInfo.username in ["system:kube-controller-manager",
           "system:serviceaccount:kube-system:replicaset-controller",
           "system:serviceaccount:kube-system:job-controller"] &&

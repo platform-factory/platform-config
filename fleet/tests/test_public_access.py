@@ -6,7 +6,7 @@ import subprocess
 import unittest
 
 import yaml
-from check import CHART, placement, render, select
+from check import CHART, names, placement, render, select, values_file
 
 DOMAIN = "example.org"
 # Shaped like a certificate. The chart checks the form and Google checks the content.
@@ -34,10 +34,9 @@ def route(values, namespace="orders"):
 
 class Public(unittest.TestCase):
     def entry(self, environment="production", routes=ROUTES, **kwargs):
-        path = CHART / f"values-{environment}.yaml"
         return render(
-            dict(placement(environment), releases=[], publicRoutes=routes),
-            value_file=path if path.exists() else None, **kwargs,
+            dict(placement(environment), publicRoutes=routes),
+            value_file=values_file(environment), **kwargs,
         )
 
     def test_only_production_is_public(self):
@@ -56,12 +55,11 @@ class Public(unittest.TestCase):
         )
         for environment in ("development", "staging"):
             self.entry(environment, invalid=True)
-        private = render(
-            dict(placement("production"), releases=[]),
-            value_file=CHART / "values-production.yaml",
-        )
-        for kind in ("Gateway", "ApplicationSet", "AppProject"):
-            self.assertEqual(select(private, kind), [])
+        private = render(placement("production"), value_file=values_file("production"))
+        self.assertEqual(select(private, "Gateway"), [])
+        for kind in ("ApplicationSet", "AppProject"):
+            self.assertEqual(names(docs, kind), {"services", "edge"})
+            self.assertEqual(names(private, kind), {"services"})
 
     def test_gateway_refuses_callers_without_a_client_certificate(self):
         docs = self.entry()
@@ -105,8 +103,10 @@ class Public(unittest.TestCase):
 
     def test_routes_reach_only_approved_domains(self):
         docs = self.entry()
-        (project,) = select(docs, "AppProject")
-        (routes,) = select(docs, "ApplicationSet")
+        (project,), (routes,) = (
+            [d for d in select(docs, kind) if d["metadata"]["name"] == "edge"]
+            for kind in ("AppProject", "ApplicationSet")
+        )
         self.assertEqual([d["namespace"] for d in project["spec"]["destinations"]], ["orders"])
         (generator,) = routes["spec"]["generators"]
         self.assertEqual(generator["git"]["files"], [{"path": "external/orders/*.yaml"}])

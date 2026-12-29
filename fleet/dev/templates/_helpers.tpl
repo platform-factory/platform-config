@@ -4,7 +4,7 @@
   {{- if ne $env (default "development" .Values.releaseEnvironment) -}}
     {{- fail "select the release file matching the management environment" -}}
   {{- end -}}
-  {{- if and (or .Values.platformProjectId .Values.controllers .Values.releases) (empty .Values.gitOwner) -}}
+  {{- if and (or .Values.platformProjectId .Values.controllers) (empty .Values.gitOwner) -}}
     {{- fail "management must supply the adopter gitOwner for a provisioned environment" -}}
   {{- end -}}
   {{- if and .Values.controllers (or .Values.controllerRevision (ne .Values.controllers.environment $env) (empty .Values.platformProjectId)) -}}
@@ -27,8 +27,14 @@
     {{- if empty $.Values.platformProjectId }}{{ fail "a provisioned domain requires platformProjectId" }}{{ end -}}
     {{- if or (hasPrefix "kube-" .name) (hasPrefix "gke-" .name) (hasPrefix "cnrm-" .name)
               (hasPrefix "istio-" .name) (hasPrefix "kgateway-" .name) (hasPrefix "platform-" .name)
-              (has .name (list "argocd" "default" "environments" "kyverno" "gateways" "edge" "monitoring" "observability" "configconnector-operator-system" "cert-manager")) -}}
+              (has .name (list "argocd" "default" "environments" "kyverno" "gateways" "edge" "monitoring" "observability" "configconnector-operator-system" "cert-manager" "scripts" "tests")) -}}
       {{- fail (printf "reserved namespace %s" .name) -}}
+    {{- end -}}
+    {{- $domain := .name -}}
+    {{- range list "dev" "staging" "prod" "workload" "pf" "edge" "service" -}}
+      {{- if or (eq $domain .) (hasPrefix (printf "%s-" .) $domain) -}}
+        {{- fail (printf "domain %s could take the name of a platform Application" $domain) -}}
+      {{- end -}}
     {{- end -}}
     {{- if hasKey $domains .name }}{{ fail "duplicate domain" }}{{ end -}}
     {{- if ne .projectId (printf "%s%s" $prefix .name) -}}
@@ -56,35 +62,6 @@
     {{- end -}}
   {{- end -}}
   {{- if gt (len $pins) 1 }}{{ fail "mixed registry revisions" }}{{ end -}}
-  {{- $workloads := dict -}}
-  {{- $repositoryIds := dict -}}
-  {{- $applications := dict -}}
-  {{- range .Values.releases -}}
-    {{- if ne $env (default "development" .environment) -}}
-      {{- fail "release belongs to a different environment" -}}
-    {{- end -}}
-    {{- if not (hasKey $domains .domain) }}{{ fail "release has no approved domain" }}{{ end -}}
-    {{- if not (deepEqual (get $bindings .name) (list .domain .repositoryId (default "http" .profile))) -}}
-      {{- fail "release does not match registration" -}}
-    {{- end -}}
-    {{- $app := printf "%s-%s" .domain .name -}}
-    {{- if or (hasPrefix "pf-otel-" $app) (gt (len $app) 63) (hasKey $applications $app) (has $app (list "dev-observability-bootstrap" "dev-secrets-bootstrap" "dev-sealed-secrets" "staging-observability-bootstrap" "staging-secrets-bootstrap" "staging-sealed-secrets" "prod-observability-bootstrap" "prod-secrets-bootstrap" "prod-sealed-secrets" "workload-root")) -}}
-      {{- fail "invalid or conflicting Argo CD application name" -}}
-    {{- end -}}
-    {{- if or (eq .name "default") (eq .name .domain) (hasKey $workloads .name) (hasKey $repositoryIds .repositoryId) -}}
-      {{- fail "each workload requires a unique name and repository identity" -}}
-    {{- end -}}
-    {{- if ne (base (first (splitList "@" .image))) .name -}}
-      {{- fail "image repository must match workload name" -}}
-    {{- end -}}
-    {{- $_ := set $applications $app true -}}
-    {{- $_ := set $workloads .name true -}}
-    {{- $_ := set $repositoryIds .repositoryId true -}}
-    {{- $expected := printf "%s@%s.iam.gserviceaccount.com" .name (get $domains .domain) -}}
-    {{- if and .serviceAccountEmail (ne .serviceAccountEmail $expected) -}}
-      {{- fail "cloud service account must belong to the workload in the domain project" -}}
-    {{- end -}}
-  {{- end -}}
 {{- end -}}
 
 {{- define "fleet.overlay" -}}
@@ -97,15 +74,37 @@ platform.thecloudgeek.io/environment: {{ .environment }}
 {{- end -}}
 
 {{/*
-A release pinned to a digest must match it exactly. A release that follows main
-may run any release tag from its own image repository.
+The one image rule: <workloadRegistry>/<the workload's own name>. The argument is
+the expression that gives that name. "default" is refused because every namespace
+has a ServiceAccount of that name without anyone registering it.
+
+A web service or worker names a release tag, so people can read what is running.
 */}}
-{{- define "fleet.approvedImage" -}}
-{{- $approved := printf "variables.images[%s]" . -}}
+{{- define "fleet.taggedImage" -}}
 {{- $image := "variables.pod.containers[0].image" -}}
-({{ $approved }}.contains("@") ? {{ $image }} == {{ $approved }} :
-  {{ $image }}.startsWith({{ $approved }} + ":") &&
-  {{ $image }}.matches("^[^:@]+:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$"))
+{{ . }} != "default" &&
+{{ $image }}.startsWith(variables.registry + "/" + {{ . }} + ":") &&
+{{ $image }}.matches("^[^:@]+:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$")
+{{- end -}}
+
+{{/* A job names one exact image, so a retry or a later run uses the same code. */}}
+{{- define "fleet.pinnedImage" -}}
+{{- $image := "variables.pod.containers[0].image" -}}
+{{ . }} != "default" &&
+{{ $image }}.startsWith(variables.registry + "/" + {{ . }} + "@") &&
+{{ $image }}.matches("^[^:@]+@sha256:[0-9a-f]{64}$")
+{{- end -}}
+
+{{/*
+Argo CD writes the name of the Application that makes an object onto the object, over
+anything its repository says. Only the service's own Application, <domain>-<name>, may
+make that service's objects. Without this rule, one service's repository could run
+another service's image as that service. The argument is the domain.
+*/}}
+{{- define "fleet.ownApplication" -}}
+has(object.metadata.annotations) &&
+"argocd.argoproj.io/tracking-id" in object.metadata.annotations &&
+object.metadata.annotations["argocd.argoproj.io/tracking-id"].startsWith("{{ . }}-" + object.metadata.name + ":")
 {{- end -}}
 
 {{- define "fleet.stateless" -}}
