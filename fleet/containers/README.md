@@ -1,65 +1,52 @@
 # Review a rendered workload locally
 
-Use [review.py](review.py) to check one workload repository's rendered Kubernetes YAML before proposing a release. The tool reads standard input and makes no cluster, registry or Git calls. It needs Python 3.10+ and PyYAML. The [fleet chart](../README.md#container-workloads) supports all four profiles below. The private deployment example uses an HTTP service in Orders. A successful review grants no access and changes no admission policy.
+Run a service through [review.py](review.py) before you propose a release. It checks the Kubernetes YAML that the cluster would receive and refuses anything the platform does not support. It needs Python 3.10+ and PyYAML. It reads standard input and makes no cluster, registry or Git calls. A pass grants no access and changes no cluster rule.
 
-From the platform-config checkout, choose the expected workload type, namespace, name and full image reference independently of the submitted manifests. Use the approved domain registration, workload binding and build digest. The workload name is also its approved Kubernetes service account name. Never derive approval arguments from the YAML being checked.
+Developers do not write that YAML. The workload chart in [platform-blueprints](https://github.com/platform-factory/platform-blueprints) builds it from two files in the service's repository, for example `k8s/dev/Chart.yaml` and `k8s/dev/values.yaml`. The first names the chart version. The second holds every setting for that environment.
 
-For the current pilot, a platform reviewer can take the digest from the reviewed [development values](../dev/values.yaml). Run the following against the approved Hello World checkout.
+## Render an environment and review it
+
+You need Helm 3 and a checkout of the service next to this repository. The first command downloads the chart into `k8s/dev/charts/`.
 
 ```sh
 set -o pipefail
-kubectl kustomize ../hello-world/k8s/dev |
+helm dependency build ../hello-world/k8s/dev
+helm template hello-world ../hello-world/k8s/dev --namespace orders |
   python3 fleet/containers/review.py --kind http --namespace orders \
     --name hello-world --image "$APPROVED_IMAGE"
 ```
 
-For an already rendered manifest, redirect `< rendered.yaml` into the same Python command. A check failure returns a nonzero exit code. The tool never runs workload code or Kustomize plugins.
+The options say what you expect to run. **Never copy them from the YAML or the values file you are checking**, or the check proves nothing.
 
-## Prepare a candidate from an existing image
+| Option | Where to get it |
+|---|---|
+| `--kind`, `--namespace`, `--name` | The [reviewed registration](https://github.com/platform-factory/platform-domains): the service's type, its domain and its name. The name is also its Kubernetes service account. |
+| `--image` | The workflow run that built, scanned and published the image. Give the full path with either a release tag, such as `:a1b2c3d4e5f6-20260101T090000Z`, or a digest, `@sha256:` and 64 characters. |
 
-Use the type in the [reviewed registration](https://github.com/platform-factory/platform-domains) as the profile. For example, an HTTP service written in Python or Go uses `type: http` in the registration, `--kind http` here and `profile: http` in the fleet release. Check that all three agree.
+A service that [follows main](../README.md#follow-main) needs a tag. A release [pinned to one image](../README.md#release-one-workload-at-a-pinned-digest) needs a digest. The cluster refuses the other form in each case, and this review does not know which one applies.
 
-The following offline example uses a synthetic digest. From the platform-config repository root, run these commands in a shell with Python 3.10+ and PyYAML.
+The command returns a nonzero exit code when a check fails. With `tag: unpublished` the chart renders nothing, so there is nothing to review and the check fails. The review cannot tell whether an image exists, passed its scan or has approval.
 
-```sh
-set -eu
-image="ghcr.io/platform-factory/status-api@sha256:$(printf '%064d' 0)"
-out=$(mktemp)
-python3 fleet/containers/prepare.py --kind http --namespace orders \
-  --name status-api --image "$image" > "$out"
-cat "$out"
-```
-
-[prepare.py](prepare.py) emits Kubernetes YAML on standard output after checking the profile. Supply a five-field schedule with `--schedule '0 2 * * *'` only for `cronjob`. The command has no cluster, registry or Git access. It cannot tell whether an image exists, passed a scan or has approval.
-
-For a real release use a digest from the reviewed build, check the output and copy it into the intended overlay’s `workload.yaml` in the **workload repository**. Keep the top-level `workload.yaml` as the identity record. For example, given a sibling checkout named `status-api`, check its final manifests against independently verified inputs.
-
-```sh
-set -eu
-rendered=$(mktemp)
-kubectl kustomize ../status-api/k8s/dev > "$rendered"
-python3 fleet/containers/review.py --kind http --namespace orders \
-  --name status-api --image "$APPROVED_IMAGE" < "$rendered"
-```
-
-Before changing [the release list](../README.md#release-one-workload), confirm the repository binding and commit, permission to run in that environment, scan results and registry access. A matching path and digest alone cannot establish trust.
-
-## Supported development profiles
+## What it accepts
 
 | `--kind` | Required objects | Additional checks |
 |---|---|---|
-| `http` | One apps/v1 Deployment and one v1 Service | One replica, named HTTP port 8080, readiness on /healthz, private ClusterIP port 80 |
+| `http` | One apps/v1 Deployment and one v1 Service | One replica, named HTTP port 8080, readiness on /healthz, private ClusterIP port 80, a 60 second pause before shutdown and a 90 second limit to stop |
 | `worker` | One apps/v1 Deployment | One replica with no declared listener or Service |
 | `job` | One batch/v1 Job | One completion at a time, restart Never, explicit backoff limit 0–3 and deadline 1–3600 seconds |
 | `cronjob` | One batch/v1 CronJob | Same Job requirements, concurrency Forbid and five schedule fields using integers, `*` or `*/N` |
 
-The local profiles intentionally accept a small subset of Kubernetes. A bundle is limited to 64 KiB. Each object carries only the approved name and namespace in its metadata. Pod labels and any selectors use only `app.kubernetes.io/name` with the workload name. A single non-root container uses a digest-pinned image whose final repository segment matches the workload name. It runs with RuntimeDefault seccomp, no privilege escalation, all capabilities dropped, a read-only root filesystem and service account token automount disabled.
+The pause keeps a service answering while the load balancer stops sending it requests. The other three types must not set a pause or a limit to stop.
 
-Each container sets positive CPU requests and limits in millicores (`m`) and memory in mebibytes (`Mi`). Requests cannot exceed limits. For this small local profile, the limits are capped at 1000m and 1024Mi per container. Cluster quota and actual capacity are checked separately.
+The review accepts a small part of Kubernetes on purpose. A bundle is limited to 64 KiB. Each object carries only the approved name and namespace in its metadata. Pod labels and any selectors use only `app.kubernetes.io/name` with the workload name. A single non-root container uses an image with a release tag or digest, and the last part of its path matches the workload name. It runs with RuntimeDefault seccomp, no privilege escalation, all capabilities dropped, a read-only root filesystem and service account token automount disabled.
 
-The checker rejects unknown fields and extra resources, including infrastructure declarations for VMs, functions or networks, plus Secrets, service accounts, RBAC, sidecars, arbitrary volumes, host access, command overrides and annotations. The command above checks stateless workloads. A protected reader may pass independently approved names to `review(..., declarations=...)`. Each name must match an exact read-only application or client credential mount for the workload. Never obtain this list from a proposed manifest.
+Each container sets positive CPU requests and limits in millicores (`m`) and memory in mebibytes (`Mi`). Requests cannot exceed limits. Limits stop at 1000m and 1024Mi per container. The chart allows larger amounts and any number of replicas, so a file can render and still fail here. Cluster quota and actual capacity are checked separately.
 
-Only the Orders Hello World HTTP fixture accepts a telemetry switch. Its legacy development configuration uses `PF_TELEMETRY=enabled` without a client certificate. The protected configuration requires both `PF_TELEMETRY=mtls` and the approved `hello-world-otlp` mount. Backend credentials stay with the Collector. The checker cannot verify repository ownership, image contents, cloud IAM or runtime behavior. The release review, image scanning and Kubernetes admission checks remain separate.
+The checker rejects unknown fields and extra resources, including infrastructure declarations for VMs, functions or networks, plus Secrets, service accounts, RBAC, sidecars, arbitrary volumes, host access, command overrides and annotations. The command above checks workloads without secrets. A protected reader may pass independently approved names to `review(..., declarations=...)`. Each name must match an exact read-only application or client credential mount for the workload. Never obtain this list from a proposed manifest.
+
+Any service can set plain environment settings, each with a name in capital letters and a text value. Put quotes around a number or `true` in `values.yaml`. The review refuses `valueFrom` and `envFrom`, which read a value from somewhere else, such as a Secret. It cannot tell whether a plain value is a password, so look for that yourself.
+
+Only the Orders Hello World HTTP service may set `PF_TELEMETRY`, and it may set nothing else. In development it uses `PF_TELEMETRY=enabled` without a client certificate. The protected configuration requires both `PF_TELEMETRY=mtls` and the approved `hello-world-otlp` mount. Backend credentials stay with the Collector. The checker cannot verify repository ownership, image contents, cloud IAM or runtime behavior. The release review, image scanning and Kubernetes admission checks remain separate.
 
 ## Test without infrastructure
 

@@ -54,7 +54,9 @@ Argo CD watches `k8s/dev`, `k8s/staging` or `k8s/prod` on the service's `main` b
 
 The cluster accepts any image from that repository path with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`. It refuses other tags, other repositories and digests. This is looser than a pinned release: whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
 
-In production, switch on an approval rule for `k8s/prod` and `k8s/base` in the service repository before registering it here. [Hello World](https://github.com/platform-factory/hello-world#approve-production-releases) has an example. This chart cannot check that the rule is on.
+Each folder holds two files: `Chart.yaml` names a version of the workload chart in [platform-blueprints](https://github.com/platform-factory/platform-blueprints), and `values.yaml` holds every setting for that environment. Argo CD downloads the chart and renders it. To move a version from development to staging to production, change the image tag in the next folder's `values.yaml` with a pull request.
+
+In production, switch on an approval rule for `k8s/prod` in the service repository before registering it here. [Hello World](https://github.com/platform-factory/hello-world#approve-production-releases) has an example. This chart cannot check that the rule is on.
 
 ## Public web addresses
 
@@ -84,7 +86,7 @@ A merge in edge-config takes effect without a change here. The [live run](https:
 
 ## Release one workload at a pinned digest
 
-Use the approved build workflow to obtain an image and its scan result. For a team-built image, [prepare and review the container](containers/#prepare-a-candidate-from-an-existing-image) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, a full overlay revision, an immutable image reference and `approved: true`. The flag expresses intent. Production still needs a second person's approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
+Use the approved build workflow to obtain an image and its scan result. Put the digest in the environment's `values.yaml` in the service repository, then [render the folder and review it](containers/#render-an-environment-and-review-it) using the profile in the approved registration. For a release proposal, supply the approved repository ID, target environment, domain, name, profile, the full commit of the service repository, an image pinned by digest and `approved: true`. The flag expresses intent. Production still needs a second person's approval and an authorized sync. Check the proposed release against the management handoff and the [workload profile](containers/). Review any additional permissions separately. Verify node pull access before scheduling. The release chart never grants Google Cloud permissions.
 
 Record the numeric GitHub repository ID from the verified registration and compare it with the current repository. Stop on any mismatch or replacement. This example requires a corresponding binding for the workload in the management handoff. Substitute the reviewed revision and image digest.
 
@@ -114,15 +116,15 @@ python3 -B fleet/tests/selected.py
 
 For nonempty selections, supply the matching four-field handoffs in `PF_FLEET_HANDOFFS`, a JSON object keyed by full environment name. Set `GITHUB_REPOSITORY_OWNER` to the approved owner in local tests. A missing handoff blocks a selected release. The proposal workflow uses the same repository variable for non-sensitive placement metadata only. Never put private credentials or confidential data into proposal workflows.
 
-The selection check renders each environment and compares all application sources with their registered placement. It does not fetch a private workload, authenticate a reviewer, verify a signed image, compare historical promotion evidence or issue deployment authority. Require independent protected checks on the actual overlay, credentials, signatures and previous release before a live sync.
+The selection check renders each environment and compares all application sources with their registered placement. It does not fetch a private workload, authenticate a reviewer, verify a signed image, compare historical promotion evidence or issue deployment authority. Require independent protected checks on the actual environment folder, credentials, signatures and previous release before a live sync.
 
 The first digest-pinned Orders releases and controller pin are historical and live under [test fixtures](tests/fixtures/). The release gate that replayed them is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
 
 ### Preserve the development source through staging and rollback
 
-The development source is the full `platform-config` commit that selected the approved development image. Record that commit alongside the proposed staging change and verify it is in the protected branch history. Save its `fleet/dev/values.yaml` for the promotion check. The staging overlay revision belongs to the workload repository and may differ from its development revision. Keep the same repository ID and full image digest in both environments. Retain the development source when development moves on. For a staging rollback, restore the matching source record, approved digest and overlay revision together.
+The development source is the full `platform-config` commit that selected the approved development image. Record that commit alongside the proposed staging change and verify it is in the protected branch history. Save its `fleet/dev/values.yaml` for the promotion check. The staging revision is a commit of the workload repository and may differ from its development revision. Keep the same repository ID and full image digest in both environments. Retain the development source when development moves on. For a staging rollback, restore the matching source record, approved digest and workload revision together.
 
-In [values-staging.yaml](dev/values-staging.yaml), keep `releaseEnvironment: staging` and the legacy `controllerRevision` empty. Verify the staging handoff independently, including node pull access. The [historical Orders source pin](tests/staging-source.txt) belongs only to the Hello World fixture. For a matching Hello World checkout, [release.py](tests/release.py) accepts `--promoted-from` with the frozen development values file and checks the exact repository ID and image. For other workloads require equivalent protected verification. The current selection check alone does not prove promotion.
+In [values-staging.yaml](dev/values-staging.yaml), keep `releaseEnvironment: staging` and the legacy `controllerRevision` empty. Verify the staging handoff independently, including node pull access. The [historical Orders source pin](tests/staging-source.txt) belongs only to the Hello World fixture. For a matching Hello World checkout, [release.py](tests/release.py) renders the environment folder with Helm and needs its `Chart.yaml`, so it cannot check a commit from before the workload chart. It accepts `--promoted-from` with the frozen development values file and checks the exact repository ID and image. For other workloads require equivalent protected verification. The current selection check alone does not prove promotion.
 
 ## Removal and limits
 
