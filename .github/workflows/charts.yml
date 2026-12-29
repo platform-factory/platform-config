@@ -1,5 +1,5 @@
-# Adopter checks use the current fleet chart. Only the historical upstream
-# checkout needs legacy tenant fixtures from the original organization.
+# Checks the fleet chart and its tools without a cluster.
+# `render and refuse` is a required check on main, so do not rename the job.
 name: charts
 
 on:
@@ -20,17 +20,7 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          fetch-depth: 0
           persist-credentials: false
-
-      - name: Load historical tenants for the original project
-        if: github.repository_owner == 'platform-factory'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-          repository: ${{ github.repository_owner }}/systems
-          ref: b8b723bce936aebb9b52c6d3cc5b77f3914a70de
-          path: systems-repo
 
       - name: Install Helm 3.19.4, the version Argo CD v3.4.6 bundles
         env:
@@ -43,13 +33,6 @@ jobs:
           tar -xzf helm.tar.gz linux-amd64/helm
           sudo mv linux-amd64/helm /usr/local/bin/helm
           helm version --short
-
-      - name: Check historical charts
-        if: github.repository_owner == 'platform-factory'
-        env:
-          # A pull request's base branch, or the branch pushed to.
-          BRANCH: ${{ github.base_ref || github.ref_name }}
-        run: python3 scripts/check_charts.py --systems systems-repo --branch "$BRANCH"
 
       - name: Verify downstream workload isolation and placement
         run: |
