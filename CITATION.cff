@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use or build on this work, please cite it as below."
 type: software
 title: "Platform Factory: platform-config"
-abstract: "Argo CD configuration for workload clusters, including domain namespaces, admission policies and environment-specific releases. The earlier single-cluster charts remain available separately."
+abstract: "Argo CD configuration for workload clusters, including domain namespaces, admission policies and environment-specific releases."
 authors:
   - family-names: Patel
     given-names: Ronak
