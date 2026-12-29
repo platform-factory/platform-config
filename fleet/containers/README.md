@@ -10,8 +10,8 @@ You need Helm 3 and a checkout of the service next to this repository. The first
 
 ```sh
 set -o pipefail
-helm dependency build ../hello-world/k8s/dev
-helm template hello-world ../hello-world/k8s/dev --namespace orders |
+helm dependency update ../hello-world/k8s/dev &&
+  helm template hello-world ../hello-world/k8s/dev --namespace orders |
   python3 fleet/containers/review.py --kind http --namespace orders \
     --name hello-world --image "$APPROVED_IMAGE"
 ```
