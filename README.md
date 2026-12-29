@@ -2,7 +2,7 @@
 
 Every workload cluster follows the same rules, and a team cannot loosen them from its own repository. This repository holds those rules. Each cluster runs its own Argo CD, which reads the [fleet chart](fleet/) and creates the team namespaces, network limits and image checks.
 
-**This repository does not choose which version of a service runs.** A service is registered here once for each environment. After that, the `k8s/dev`, `k8s/staging` and `k8s/prod` folders in its own repository name the image. [How a release moves](https://github.com/platform-factory/platform-factory/blob/main/docs/design/workload-delivery.md#how-a-release-moves) shows the whole path.
+**For an HTTP service or a worker, this repository does not choose which version runs.** It is registered here once for each environment. After that, the `k8s/dev`, `k8s/staging` and `k8s/prod` folders in its own repository name the image. A job or scheduled job still needs each version pinned here. [How a release moves](https://github.com/platform-factory/platform-factory/blob/main/docs/design/workload-delivery.md#how-a-release-moves) shows the whole path.
 
 | Task | Where to look |
 |---|---|
