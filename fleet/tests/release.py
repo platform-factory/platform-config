@@ -128,7 +128,7 @@ def render_workload(folder, name, namespace):
     # Helm downloads the chart into the folder, so work on a copy of the checkout.
     with tempfile.TemporaryDirectory() as temporary:
         copy = shutil.copytree(folder, Path(temporary) / "workload")
-        subprocess.check_output([helm, "dependency", "build", str(copy)])
+        subprocess.check_output([helm, "dependency", "update", str(copy)])
         manifests = subprocess.check_output(
             [helm, "template", name, str(copy), "--namespace", namespace]
         )
