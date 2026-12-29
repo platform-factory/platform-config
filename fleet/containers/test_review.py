@@ -3,7 +3,6 @@
 import unittest
 
 import yaml
-from prepare import resources
 from review import LABEL, MAX_BYTES, review
 from secret_refs import check_pod, references
 
@@ -12,9 +11,75 @@ NAMESPACE = "orders"
 IMAGE = "us-central1-docker.pkg.dev/example/workloads/workload@sha256:" + "a" * 64
 
 
+def resources(kind, name, namespace, image):
+    """Build a sample of each type with the settings the workload chart fixes."""
+
+    def document(api, resource, spec):
+        return {
+            "apiVersion": api,
+            "kind": resource,
+            "metadata": {"name": name, "namespace": namespace},
+            "spec": spec,
+        }
+
+    container = {
+        "name": "main",
+        "image": image,
+        "securityContext": {
+            "readOnlyRootFilesystem": True,
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "resources": {
+            "requests": {"cpu": "50m", "memory": "96Mi"},
+            "limits": {"cpu": "250m", "memory": "256Mi"},
+        },
+    }
+    pod = {
+        "containers": [container],
+        "serviceAccountName": name,
+        "automountServiceAccountToken": False,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+    }
+    template = {"metadata": {"labels": {LABEL: name}}, "spec": pod}
+    if kind in ("http", "worker"):
+        deployment = {
+            "replicas": 1,
+            "template": template,
+            "selector": {"matchLabels": {LABEL: name}},
+        }
+        docs = [document("apps/v1", "Deployment", deployment)]
+        if kind == "http":
+            pod["terminationGracePeriodSeconds"] = 90
+            container["ports"] = [{"name": "http", "containerPort": 8080}]
+            container["readinessProbe"] = {
+                "httpGet": {"path": "/healthz", "port": "http"}
+            }
+            container["lifecycle"] = {"preStop": {"sleep": {"seconds": 60}}}
+            service = {
+                "type": "ClusterIP",
+                "selector": {LABEL: name},
+                "ports": [{"name": "http", "port": 80, "targetPort": "http"}],
+            }
+            docs.append(document("v1", "Service", service))
+        return docs
+    pod["restartPolicy"] = "Never"
+    job = {"template": template, "backoffLimit": 1, "activeDeadlineSeconds": 300}
+    if kind == "job":
+        return [document("batch/v1", "Job", job)]
+    cron = {
+        "schedule": "0 2 * * *",
+        "concurrencyPolicy": "Forbid",
+        "jobTemplate": {"spec": job},
+    }
+    return [document("batch/v1", "CronJob", cron)]
+
+
 def fixture(kind, name=NAME, namespace=NAMESPACE, image=IMAGE):
-    schedule = "0 2 * * *" if kind == "cronjob" else None
-    docs = resources(kind, name, namespace, image, schedule)
+    docs = resources(kind, name, namespace, image)
     spec = docs[0]["spec"]
     if kind == "cronjob":
         spec = spec["jobTemplate"]["spec"]
@@ -136,7 +201,19 @@ class ReviewTests(unittest.TestCase):
                 ("container", {"image": IMAGE[:-1] + "b"}),
                 ("container", {"image": "example.invalid/workload:latest"}),
                 ("container", {"envFrom": [{"secretRef": {"name": "private"}}]}),
-                ("container", {"env": [{"name": "TOKEN", "value": "example"}]}),
+                (
+                    "container",
+                    {
+                        "env": [
+                            {
+                                "name": "TOKEN",
+                                "valueFrom": {
+                                    "secretKeyRef": {"name": "private", "key": "token"}
+                                },
+                            }
+                        ]
+                    },
+                ),
                 ("container", {"volumeMounts": [{"mountPath": "/host"}]}),
                 ("container", {"ports": [{"hostPort": 9999}]}),
                 ("permissions", {"privileged": True}),
@@ -163,6 +240,107 @@ class ReviewTests(unittest.TestCase):
                     self.assertRaises(ValueError),
                 ):
                     check(kind, docs)
+
+    def test_image_is_a_release_tag_or_a_digest(self):
+        repository = IMAGE.split("@")[0]
+        tag = ":a1b2c3d4e5f6-20260101T090000Z"
+        digest = "@sha256:" + "a" * 64
+        for suffix, allowed in (
+            (tag, True),
+            (digest, True),
+            ("", False),
+            (":latest", False),
+            (":unpublished", False),
+            (":a1b2c3d4e5f6", False),
+            (":A1B2C3D4E5F6-20260101T090000Z", False),
+            (tag + "-extra", False),
+            (tag + "\n", False),
+            (tag + digest, False),
+            (digest[:-1], False),
+            ("-other" + tag, False),
+        ):
+            for kind in self.kinds:
+                with self.subTest(kind=kind, suffix=suffix):
+                    docs, _ = fixture(kind, image=repository + suffix)
+                    if allowed:
+                        check(kind, docs, repository + suffix)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check(kind, docs, repository + suffix)
+        docs, _ = fixture("http", image=repository + tag)
+        for other in (IMAGE, repository + tag.replace("0900", "0901")):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                check("http", docs, other)
+
+    def test_plain_settings(self):
+        plain = {"name": "LOG_LEVEL", "value": "info"}
+        source = {"configMapKeyRef": {"name": "settings", "key": "level"}}
+        for env, allowed in (
+            ([plain], True),
+            ([plain, {"name": "RETRIES", "value": "3"}], True),
+            ([{"name": "LOG_LEVEL", "valueFrom": source}], False),
+            ([dict(plain, valueFrom=source)], False),
+            ([dict(plain, valueFrom=None)], False),
+            ([dict(plain, extra="x")], False),
+            ([{"name": "LOG_LEVEL"}], False),
+            ([dict(plain, value=3)], False),
+            ([dict(plain, value=None)], False),
+            ([dict(plain, name="log-level")], False),
+            ([dict(plain, name=1)], False),
+            ([plain, dict(plain, value="debug")], False),
+            ([plain, {"name": "PF_TELEMETRY", "value": "enabled"}], False),
+            (["LOG_LEVEL=info"], False),
+            ({"LOG_LEVEL": "info"}, False),
+            (None, False),
+        ):
+            for kind in self.kinds:
+                with self.subTest(kind=kind, env=env):
+                    docs, pod = fixture(kind)
+                    pod["containers"][0]["env"] = env
+                    if allowed:
+                        check(kind, docs)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check(kind, docs)
+
+    def test_http_pauses_before_shutdown(self):
+        pause = {"preStop": {"sleep": {"seconds": 60}}}
+        for lifecycle in (
+            None,
+            {},
+            {"preStop": {"sleep": {"seconds": 59}}},
+            {"preStop": {"sleep": {"seconds": 61}}},
+            {"preStop": {"sleep": {"seconds": "60"}}},
+            {"preStop": {"exec": {"command": ["sleep", "60"]}}},
+            {"preStop": dict(pause["preStop"], exec={"command": ["id"]})},
+            dict(pause, postStart={"exec": {"command": ["id"]}}),
+        ):
+            docs, pod = fixture("http")
+            pod["containers"][0]["lifecycle"] = lifecycle
+            with self.subTest(lifecycle=lifecycle), self.assertRaises(ValueError):
+                check("http", docs)
+        for seconds in (None, 0, 30, 89, 91, "90", 90.0):
+            docs, pod = fixture("http")
+            pod["terminationGracePeriodSeconds"] = seconds
+            with self.subTest(seconds=seconds), self.assertRaises(ValueError):
+                check("http", docs)
+        docs, pod = fixture("http")
+        del pod["containers"][0]["lifecycle"]
+        with self.assertRaises(ValueError):
+            check("http", docs)
+        docs, pod = fixture("http")
+        del pod["terminationGracePeriodSeconds"]
+        with self.assertRaises(ValueError):
+            check("http", docs)
+        for kind in ("worker", "job", "cronjob"):
+            docs, pod = fixture(kind)
+            pod["containers"][0]["lifecycle"] = pause
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                check(kind, docs)
+            docs, pod = fixture(kind)
+            pod["terminationGracePeriodSeconds"] = 90
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                check(kind, docs)
 
     def test_missing_limit_and_extra_container(self):
         docs, pod = fixture("job")
@@ -223,6 +401,7 @@ class ReviewTests(unittest.TestCase):
         for change in (
             {"concurrencyPolicy": "Allow"},
             {"schedule": "65 25 * * *"},
+            {"schedule": ""},
             {"schedule": "*/0 * * * *"},
         ):
             docs, _ = fixture("cronjob")

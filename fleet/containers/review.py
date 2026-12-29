@@ -1,4 +1,4 @@
-"""Review one rendered development workload locally. Never render or deploy it here."""
+"""Review one rendered workload locally. Never render or deploy it here."""
 
 import argparse
 import re
@@ -72,6 +72,28 @@ def resources(spec):
         )
 
 
+def environment(env, kind, namespace, name):
+    """Accept plain settings only. A secret arrives as an approved mount instead."""
+    require(isinstance(env, list), "Expected a list of environment settings")
+    seen = set()
+    for row in env:
+        fields(row, "environment setting", "name value")
+        key = row["name"]
+        require(
+            isinstance(key, str) and re.fullmatch("[A-Z][A-Z0-9_]*", key),
+            "Use capital letters, digits and _ in a setting name",
+        )
+        require(isinstance(row["value"], str), f"Quote the value of {key}")
+        require(key not in seen, f"{key} is set twice")
+        seen.add(key)
+    # check_pod limits the value. It does not see the workload type.
+    require(
+        "PF_TELEMETRY" not in seen
+        or (namespace, name, kind) == ("orders", "hello-world", "http"),
+        "Only the Hello World HTTP service may set PF_TELEMETRY",
+    )
+
+
 def pod_template(template, name, image, kind, namespace, declarations):
     fields(template, "template", "metadata spec")
     require(
@@ -79,10 +101,12 @@ def pod_template(template, name, image, kind, namespace, declarations):
         "Unexpected pod labels or metadata",
     )
     batch = kind in ("job", "cronjob")
+    http = kind == "http"
     pod = fields(
         template["spec"],
         "pod",
-        "serviceAccountName automountServiceAccountToken securityContext containers",
+        "serviceAccountName automountServiceAccountToken securityContext containers"
+        + (" terminationGracePeriodSeconds" if http else ""),
         "restartPolicy volumes" if declarations else "restartPolicy",
     )
     require(
@@ -94,6 +118,14 @@ def pod_template(template, name, image, kind, namespace, declarations):
         pod.get("restartPolicy", "Always") == ("Never" if batch else "Always"),
         "Invalid restart policy",
     )
+    if http:
+        # The 60 second pause below, plus 30 seconds for the service to shut down.
+        integer(
+            pod["terminationGracePeriodSeconds"],
+            90,
+            90,
+            "terminationGracePeriodSeconds",
+        )
     security = fields(
         pod["securityContext"], "pod security", "runAsNonRoot seccompProfile"
     )
@@ -107,20 +139,16 @@ def pod_template(template, name, image, kind, namespace, declarations):
         isinstance(containers, list) and len(containers) == 1,
         "Expect exactly one container",
     )
-    extra = " ports readinessProbe" if kind == "http" else ""
+    extra = " ports readinessProbe lifecycle" if http else ""
     c = fields(
         containers[0],
         "container",
         "name image securityContext resources" + extra,
         "env volumeMounts" if declarations else "env",
     )
+    environment(c.get("env", []), kind, namespace, name)
     check_pod(pod, namespace, name, declarations)
-    if "env" in c:
-        require(
-            (namespace, name, kind) == ("orders", "hello-world", "http"),
-            "Only the Hello World telemetry switch is supported",
-        )
-    require(c["image"] == image, "Image differs from approved digest")
+    require(c["image"] == image, "Image differs from the approved image")
     require(
         isinstance(c["name"], str)
         and re.fullmatch("[a-z][a-z0-9-]{0,61}[a-z0-9]|[a-z]", c["name"]),
@@ -140,13 +168,18 @@ def pod_template(template, name, image, kind, namespace, declarations):
         "Require a read-only container without privileges or capabilities",
     )
     resources(c["resources"])
-    if kind == "http":
+    if http:
         require(
             c["ports"] == [{"name": "http", "containerPort": 8080}]
             and c["readinessProbe"]
             == {"httpGet": {"path": "/healthz", "port": "http"}},
             "Expected HTTP on 8080 and /healthz readiness",
         )
+        # Without this pause, visitors get errors for a few seconds in every release.
+        pause = fields(c["lifecycle"], "lifecycle", "preStop")
+        pause = fields(pause["preStop"], "preStop", "sleep")
+        pause = fields(pause["sleep"], "sleep", "seconds")
+        integer(pause["seconds"], 60, 60, "preStop sleep seconds")
 
 
 def job_template(spec):
@@ -193,10 +226,10 @@ def review(data, kind, namespace, name, image, *, declarations=()):
         re.fullmatch(
             r"[a-z0-9][a-z0-9.-]+(?:/[a-z0-9][a-z0-9._-]*)+/"
             + re.escape(name)
-            + r"@sha256:[a-f0-9]{64}",
+            + r"(?:@sha256:[a-f0-9]{64}|:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z)",
             image,
         ),
-        "Expected approved repository and SHA-256 digest",
+        "Expected the approved repository with a release tag or SHA-256 digest",
     )
     objects = {}
     try:
@@ -260,7 +293,9 @@ def main():
         "--name", required=True, help="Approved workload and service account name"
     )
     parser.add_argument(
-        "--image", required=True, help="Independently approved repository@sha256 digest"
+        "--image",
+        required=True,
+        help="Independently approved repository:tag or repository@sha256 digest",
     )
     args = parser.parse_args()
     try:

@@ -64,10 +64,24 @@ verify argocd "$healthy"' and .spec.destination.namespace == "orders" and
 # Hello World's repository names the release. Read it at the commit Argo CD deployed.
 commit=$("${k[@]}" -n argocd get applications.argoproj.io/orders-hello-world \
   -o 'jsonpath={.status.sync.revision}' --request-timeout=20s)
-overlay_url="https://raw.githubusercontent.com/platform-factory/hello-world/$commit/k8s/$overlay/kustomization.yaml"
-image=$(curl -q -fsS --max-time 15 "$overlay_url" | "${PYTHON:-python3}" -c 'import sys,yaml
+folder_url="https://raw.githubusercontent.com/platform-factory/hello-world/$commit/k8s/$overlay"
+# The last line of the answer is the HTTP status.
+answer=$(curl -q -sS --max-time 15 -w '\n%{http_code}' "$folder_url/values.yaml") ||
+  fail "Could not download the release at $commit"
+case ${answer##*$'\n'} in
+  200)
+    image=$("${PYTHON:-python3}" -c 'import sys,yaml
+i = yaml.safe_load(sys.stdin)["workload"]["image"]
+print(i["repository"] + ":" + i["tag"])' <<<"${answer%$'\n'*}") || fail "Could not read the release at $commit"
+    ;;
+  404)
+    # A commit from before this environment moved to the workload chart.
+    image=$(curl -q -fsS --max-time 15 "$folder_url/kustomization.yaml" | "${PYTHON:-python3}" -c 'import sys,yaml
 (i,) = yaml.safe_load(sys.stdin)["images"]
 print(i["newName"] + ":" + i["newTag"])') || fail "Could not read the release at $commit"
+    ;;
+  *) fail "Could not download the release at $commit, got HTTP ${answer##*$'\n'}" ;;
+esac
 [[ $image == "$(jq -r .image <<<"$release")":* ]] || fail "Unexpected image repository $image"
 
 verify orders '.metadata.annotations["platform.thecloudgeek.io/domain-project"] == $orders and
