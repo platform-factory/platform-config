@@ -1,6 +1,6 @@
 # Workload cluster placement
 
-The [fleet chart](dev/) is shared across environments. It selects no add-on by default. The services it runs are listed in [platform-apps](https://github.com/platform-factory/platform-apps), one file each. In a fork, make your own platform-apps and set `workloadRegistry` and `serviceRevision` in [values.yaml](dev/values.yaml). Production uses the same chart and rules as staging.
+The [fleet chart](dev/) is shared across environments. It selects no add-on by default. The services it runs are listed in [platform-apps](https://github.com/platform-factory/platform-apps), one file each. In a fork, make your own platform-apps and set `workloadRegistry`, `serviceRevision` and, if you want others, [the environments and paths](#environments-and-paths) in [values.yaml](dev/values.yaml). Production uses the same chart and rules as staging.
 
 ## How a service gets here
 
@@ -11,13 +11,38 @@ Each cluster has a root Application, `workload-root`, which renders the fleet ch
 1. It reads `<domain>/<service>.yaml` on the `main` branch of platform-apps, for approved domains only.
 2. For each file it makes an Application, `service-<domain>-<service>`.
 3. That Application renders [fleet/service](service/) with the file, at the commit named by `serviceRevision`.
-4. The chart makes the service's identity (ServiceAccount `<service>` in namespace `<domain>`), its AppProject and its Application, both named `<domain>-<service>`.
+4. For each workload in the file, the chart makes an identity (a ServiceAccount in namespace `<domain>`), an AppProject and an Application.
 
-The last Application deploys `k8s/dev`, `k8s/staging` or `k8s/prod` from the service's own repository. An environment that the file does not list gets nothing new. A merge in platform-apps reaches each cluster within minutes, production included. The file cannot change the owner, namespace or image registry. A file in a domain the cluster has not approved does nothing, and nothing reports it.
+A *workload* is a part of a service that runs on its own, such as a web server, a worker or a job. In the cluster, a workload named like its service has the plain name, such as `hello-world`. Any other is `<service>--<workload>`, such as `checkout--api`. No service or workload name may hold two hyphens in a row, so the part before `--` is always the service. The AppProject and the Application are named `<domain>-<name>`, such as `orders-checkout--api`.
+
+Each workload's Application deploys one folder from the service's own repository: `k8s/<environment folder>/<workload>`. An environment outside the service's path gets nothing new, and neither does any environment once the file says `state: retired`. A merge in platform-apps reaches each cluster within minutes, production included. The file cannot change the owner, namespace or image registry. A file in a domain the cluster has not approved does nothing, and nothing reports it.
 
 The ApplicationSet uses only each file's path, so a file with wrong values breaks its own Application and no other. A file that is not YAML at all also holds back new services until it is fixed, and shows `workload-root` as Degraded, which blocks moving the pin. Running services carry on. It never deletes an Application, and losing a file never [stops a service](#stop-a-service).
 
-A service may run only `<workloadRegistry>/<its own name>`. Only its own Application, `<domain>-<service>`, may make its Deployment, Service, Job or CronJob. The second rule stops one service's repository from acting as another. It does not stop a person with direct access to the cluster, who can write the mark by hand. It needs Argo CD's *annotation tracking*, its default, where Argo CD writes the owning Application's name into the `argocd.argoproj.io/tracking-id` annotation on each object. If you switch Argo CD to label tracking, expect the cluster to refuse Argo CD's later creates and changes of a Deployment, Service, Job or CronJob. Running pods keep running.
+Every workload of a service runs the service's one image, `<workloadRegistry>/<service>`. Only a workload's own Application may make its Deployment, Service, Job or CronJob, under its own name and with its own ServiceAccount, and only the kinds its profile needs. So one service cannot act as another, and a web server cannot act as the job beside it. It does not stop a person with direct access to the cluster, who can write the mark by hand. It needs Argo CD's *annotation tracking*, its default, where Argo CD writes the owning Application's name into the `argocd.argoproj.io/tracking-id` annotation on each object. If you switch Argo CD to label tracking, expect the cluster to refuse Argo CD's later creates and changes of a Deployment, Service, Job or CronJob. Running pods keep running.
+
+A file may still have the format from before several workloads, with one `profile` and a list of `environments`. It deploys `k8s/<environment folder>` itself. That format goes once no file uses it.
+
+## Environments and paths
+
+[values.yaml](dev/values.yaml) lists the environments and the paths between them:
+
+```yaml
+environments:
+  development: {folder: dev, production: false}
+  staging: {folder: staging, production: false}
+  production: {folder: prod, production: true}
+paths:
+  reference@1: [development, staging, production]
+```
+
+`folder` is the environment's short name, in `k8s/` and in project names. `production: true` marks where the public web address and other production controls belong. Nothing reads the word production in a name, so `live` works as well.
+
+A path is the order in which a release goes through environments. A service names one, with its version, in its platform-apps file. **Never change a path that is on `main`**: every service that names it would move at once. Publish the next version, such as `reference@2`, and each service moves when its own file names it. The required check refuses a changed or removed path.
+
+**Move every cluster's pin before the first file names a new path.** The platform-apps check reads the paths on `main`, but each cluster knows only the paths at its own pin. Until its pin moves, a cluster keeps running what it has and shows an error on that service.
+
+Management, the optional secret delivery and the telemetry chart still know only `development`, `staging` and `production`. Teach them before you add an environment with another name.
 
 ## Change the service chart
 
@@ -49,13 +74,13 @@ Each approved domain must have an explicit list of bindings, which may be empty.
 The chart refuses these domain names. One refused name stops the cluster's whole root from rendering.
 
 - `argocd`, `default`, `environments`, `kyverno`, `gateways`, `monitoring`, `observability`, `configconnector-operator-system`, `cert-manager`, `scripts`, `tests` and `platform`
-- `dev`, `staging`, `prod`, `workload`, `pf`, `edge` and `service`, alone or followed by `-`
+- `dev`, `staging`, `prod`, `workload`, `pf`, `edge`, `service` and the folder of every environment in values.yaml, alone or followed by `-`
 - anything starting with `kube-`, `gke-`, `cnrm-`, `istio-`, `kgateway-` or `platform-`
 - anything over 40 characters, or not lowercase words of letters and digits joined by single hyphens, starting with a letter
 
 Service repositories, platform-apps and platform-config all live under `https://github.com/<gitOwner>/`. The root and each controller need a reviewed revision and a manual sync. An `http` or `worker` service [follows its own main branch](#follow-main) and syncs by itself. Credentials for private reads and trust in the reviewed source must be supplied separately. Rendering exercises neither.
 
-| Management environment | Additional Helm value file | Workload path | Platform project suffix |
+| Management environment | Additional Helm value file | Service folder | Platform project suffix |
 |---|---|---|---|
 | development | None, use [values.yaml](dev/values.yaml) | `k8s/dev` | `-dev-platform` |
 | staging | [values-staging.yaml](dev/values-staging.yaml) | `k8s/staging` | `-staging-platform` |
@@ -71,13 +96,13 @@ Adding a verified `groupEmail` on a domain binds only an observation role in tha
 
 An `http` or `worker` service runs what its own repository says. Add its file to platform-apps once, and later releases need no change there or here.
 
-Argo CD watches `k8s/dev`, `k8s/staging` or `k8s/prod` on the service's `main` branch and applies every change. It also undoes manual edits in the cluster.
+Argo CD watches the workload's folder, such as `k8s/dev/api`, on the service's `main` branch and applies every change. It also undoes manual edits in the cluster.
 
 The cluster accepts the service's own image path, `<workloadRegistry>/<service>`, with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`. It refuses other tags, other names and digests. Whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
 
-Each folder holds two files: `Chart.yaml` names a version of the workload chart in [platform-blueprints](https://github.com/platform-factory/platform-blueprints), and `values.yaml` holds every setting for that environment. Argo CD downloads the chart and renders it. To move a version from development to staging to production, change the image tag in the next folder's `values.yaml` with a pull request.
+Each folder holds two files: `Chart.yaml` names a version of the workload chart in [platform-blueprints](https://github.com/platform-factory/platform-blueprints), and `values.yaml` holds every setting for that environment. Argo CD downloads the chart and renders it. To move a version along its path, change the image tag in the next environment's `values.yaml` with a pull request.
 
-In production, switch on an approval rule for `k8s/prod` in the service repository before its file lists `production`. [Hello World](https://github.com/platform-factory/hello-world#approve-production-releases) has an example. This chart cannot check that the rule is on.
+In production, switch on an approval rule for `k8s/prod` in the service repository before its path includes production. [Hello World](https://github.com/platform-factory/hello-world#approve-production-releases) has an example. This chart cannot check that the rule is on.
 
 ## Public web addresses
 
@@ -110,9 +135,9 @@ A merge in edge-config takes effect without a change here. The [live run](https:
 This is for the `job` and `cronjob` profiles. Each release names one exact image by digest, in the service's own repository, so a retry runs the same code. Nothing is pinned here.
 
 1. Use the approved build workflow to get an image and its scan result.
-2. Put the digest in `k8s/<folder>/values.yaml` in the service repository, then [render the folder and review it](containers/#render-an-environment-and-review-it).
+2. Put the digest in `k8s/<environment folder>/<workload>/values.yaml` in the service repository, then [render the folder and review it](containers/#render-an-environment-and-review-it).
 3. Merge it there. Check that nodes can pull the image.
-4. A person syncs the Application `<domain>-<service>` in that cluster. Nothing runs before that.
+4. A person syncs the workload's Application, such as `orders-checkout--migrate`, in that cluster. Nothing runs before that.
 
 Review any additional permissions separately. The service chart never grants Google Cloud permissions.
 
@@ -133,9 +158,9 @@ The normal way back is still a revert in the service's own repository.
 
 ## Stop a service
 
-**No merge deletes a running service.** After you drop an environment from its file or set `environments: []`, it keeps running and keeps taking releases from its own repository. An operator finishes the job in each affected cluster. Ask the owner before you do it in production.
+**No merge deletes a running service.** After its file says `state: retired`, loses a workload or names a shorter path, the service keeps running and keeps taking releases from its own repository. An operator finishes the job in each affected cluster. Ask the owner before you do it in production.
 
-This example stops `status-api` in the `orders` domain. Resume it first if it is [paused](#pause-a-service), or the deletion waits forever.
+This example stops `status-api` in the `orders` domain, which has one workload with the same name. For a service with several, repeat steps 3 and 4 for each one, such as `orders-checkout--api` and `checkout--api`. Resume it first if it is [paused](#pause-a-service), or the deletion waits forever.
 
 1. Remove its [public address](#public-web-addresses) first, if it has one.
 2. Merge the platform-apps change. `service-orders-status-api` then shows *OutOfSync* (the cluster differs from Git), which is your reminder.
@@ -155,7 +180,7 @@ This example stops `status-api` in the `orders` domain. Resume it first if it is
 
 Order matters. Before step 2 reaches the cluster, `service-orders-status-api` would put everything back. That Application stays, empty and Synced.
 
-To move a service to another domain or rename its repository, one platform-apps pull request sets `environments: []` in the old file and adds the new one, with the same repository ID. Then follow these steps for the old name at once. Until then both run.
+To move a service to another domain or rename its repository, one platform-apps pull request sets `state: retired` in the old file and adds the new one, with the same repository ID. Then follow these steps for the old name at once. Until then both run.
 
 ## Verify
 
@@ -165,6 +190,7 @@ From the repository root with Helm 3, Python 3.11+, PyYAML and cel-python availa
 helm lint fleet/dev
 python3 -B fleet/tests/check.py
 python3 -B -m unittest discover -s fleet/tests -p test_services.py
+python3 -B -m unittest discover -s fleet/tests -p test_paths.py
 python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
 python3 -B -m unittest discover -s fleet/tests -p test_public_access.py
 python3 -B fleet/tests/real_services.py ../platform-apps fleet/service
@@ -202,7 +228,7 @@ The platform controllers render in wave 0 before dependent applications in wave 
 
 ## Container workloads
 
-Each approved domain can hold many services. The file name is the service, and also its repository, image and Kubernetes service account. A name cannot be `default` or the domain's own name, and `<domain>-<service>` has at most 53 characters. The [platform-apps](https://github.com/platform-factory/platform-apps) check refuses a name or repository ID used twice, except that a retired file frees its repository. The cluster does not check the ID. The file's `profile` picks one of these.
+Each approved domain can hold many services. The file name is the service, and also its repository and its image. A service cannot be called `default` or like its domain. Each workload has its own Kubernetes service account, with the workload's name in the cluster. `<domain>-<name in the cluster>` has at most 53 characters. The [platform-apps](https://github.com/platform-factory/platform-apps) check refuses a name or repository ID used twice, except that a retired file frees its repository. The cluster does not check the ID. Each workload's `profile` picks one of these.
 
 | Profile | Allowed namespaced resources | Sync in all environments |
 |---|---|---|
@@ -213,7 +239,7 @@ Each approved domain can hold many services. The file name is the service, and a
 
 The [offline workload review](containers/) checks one rendered bundle against trusted registration inputs. Run it before you merge a release. The [GKE dry runs](https://github.com/platform-factory/platform-config/pull/64) checked admission for the additional profiles using the [isolated procedure](tests/profile-access.md). They stopped at admission. In a [separate scheduling test](https://github.com/platform-factory/platform-factory/blob/main/docs/build-log/development-pilot.md#scheduled-execution), an operator ran a CronJob in a temporary namespace. The generated Job ran a command in the approved Hello World image and completed. This leaves application-specific retries and recovery to test.
 
-Batch policies require the approved image, identity, single completion, a bounded deadline, only explicitly assigned credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. Dropping the environment from its file never deletes it.
+Batch policies require the approved image, identity, single completion, a bounded deadline, only explicitly assigned credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. No change to a file in platform-apps deletes it.
 
 AppProjects restrict source, destination and resource kinds. The admission policies scope identities to permitted objects in the domain. Workloads sharing a namespace still depend on trusted review of each service repository and the shared Argo CD controller. These checks do not establish hostile-tenant isolation.
 

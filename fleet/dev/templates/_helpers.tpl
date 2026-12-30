@@ -10,10 +10,23 @@
   {{- if and .Values.controllers (or .Values.controllerRevision (ne .Values.controllers.environment $env) (empty .Values.platformProjectId)) -}}
     {{- fail "controller pins require a matching provisioned environment and an empty legacy pin" -}}
   {{- end -}}
-  {{- if and .Values.publicRoutes (or (ne $env "production") (empty .Values.platformProjectId)) -}}
+  {{- $overlay := include "fleet.overlay" . -}}
+  {{- $folders := list -}}
+  {{- range .Values.environments -}}
+    {{- if has .folder $folders }}{{ fail (printf "two environments use the folder %s" .folder) }}{{ end -}}
+    {{- $folders = append $folders .folder -}}
+  {{- end -}}
+  {{- range $path, $stages := .Values.paths -}}
+    {{- range $stages -}}
+      {{- if not (hasKey $.Values.environments .) -}}
+        {{- fail (printf "%s names %s, which is not in environments" $path .) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if and .Values.publicRoutes (or (not (get .Values.environments $env).production) (empty .Values.platformProjectId)) -}}
     {{- fail "only a provisioned production environment serves public routes" -}}
   {{- end -}}
-  {{- $suffix := printf "-%s-platform" (include "fleet.overlay" .) -}}
+  {{- $suffix := printf "-%s-platform" $overlay -}}
   {{- if and .Values.platformProjectId (not (hasSuffix $suffix .Values.platformProjectId)) -}}
     {{- fail "platform project does not match the selected environment" -}}
   {{- end -}}
@@ -31,7 +44,7 @@
       {{- fail (printf "reserved namespace %s" .name) -}}
     {{- end -}}
     {{- $domain := .name -}}
-    {{- range list "dev" "staging" "prod" "workload" "pf" "edge" "service" -}}
+    {{- range concat (list "dev" "staging" "prod" "workload" "pf" "edge" "service") $folders | uniq -}}
       {{- if or (eq $domain .) (hasPrefix (printf "%s-" .) $domain) -}}
         {{- fail (printf "domain %s could take the name of a platform Application" $domain) -}}
       {{- end -}}
@@ -64,8 +77,12 @@
   {{- if gt (len $pins) 1 }}{{ fail "mixed registry revisions" }}{{ end -}}
 {{- end -}}
 
+{{/* The folder of this cluster's environment, such as dev. */}}
 {{- define "fleet.overlay" -}}
-{{- get (dict "development" "dev" "staging" "staging" "production" "prod") .Values.environment -}}
+{{- if not (hasKey .Values.environments .Values.environment) -}}
+  {{- fail (printf "%s is not in environments" .Values.environment) -}}
+{{- end -}}
+{{- (get .Values.environments .Values.environment).folder -}}
 {{- end -}}
 
 {{- define "fleet.labels" -}}
@@ -74,16 +91,18 @@ platform.thecloudgeek.io/environment: {{ .environment }}
 {{- end -}}
 
 {{/*
-The one image rule: <workloadRegistry>/<the workload's own name>. The argument is
-the expression that gives that name. "default" is refused because every namespace
-has a ServiceAccount of that name without anyone registering it.
+The one image rule: <workloadRegistry>/<the service that owns the workload>. The
+argument is the expression that gives the workload's name in the cluster. That is the
+service's own name, or <service>--<workload>. No service or workload may have "--" in
+its name, so the part before it is always the service. "default" is refused because
+every namespace has a ServiceAccount of that name without anyone registering it.
 
 A web service or worker names a release tag, so people can read what is running.
 */}}
 {{- define "fleet.taggedImage" -}}
 {{- $image := "variables.pod.containers[0].image" -}}
 {{ . }} != "default" &&
-{{ $image }}.startsWith(variables.registry + "/" + {{ . }} + ":") &&
+{{ $image }}.startsWith(variables.registry + "/" + {{ . }}.split("--")[0] + ":") &&
 {{ $image }}.matches("^[^:@]+:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$")
 {{- end -}}
 
@@ -91,15 +110,16 @@ A web service or worker names a release tag, so people can read what is running.
 {{- define "fleet.pinnedImage" -}}
 {{- $image := "variables.pod.containers[0].image" -}}
 {{ . }} != "default" &&
-{{ $image }}.startsWith(variables.registry + "/" + {{ . }} + "@") &&
+{{ $image }}.startsWith(variables.registry + "/" + {{ . }}.split("--")[0] + "@") &&
 {{ $image }}.matches("^[^:@]+@sha256:[0-9a-f]{64}$")
 {{- end -}}
 
 {{/*
 Argo CD writes the name of the Application that makes an object onto the object, over
-anything its repository says. Only the service's own Application, <domain>-<name>, may
-make that service's objects. Without this rule, one service's repository could run
-another service's image as that service. The argument is the domain.
+anything its repository says. Only a workload's own Application, <domain>-<name>, may
+make that workload's objects. Without this rule, one service's repository could run
+another service's image as that service, and a web service could run as the account of
+its own database migration. The argument is the domain.
 */}}
 {{- define "fleet.ownApplication" -}}
 has(object.metadata.annotations) &&

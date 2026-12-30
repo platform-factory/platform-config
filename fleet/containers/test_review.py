@@ -182,6 +182,47 @@ class ReviewTests(unittest.TestCase):
                 docs, _ = fixture(kind)
                 check(kind, docs[::-1])
 
+    def test_a_workload_of_a_service_uses_the_image_of_the_service(self):
+        own = "us-central1-docker.pkg.dev/example/workloads/checkout@sha256:" + "a" * 64
+        for kind in self.kinds:
+            for name, image, allowed in (
+                ("checkout--api", own, True),
+                ("checkout", own, True),
+                ("checkout--api", own.replace("/checkout@", "/checkout--api@"), False),
+                ("checkout--api", own.replace("/checkout@", "/api@"), False),
+                ("checkout-api", own, False),
+                ("checkout--", own, False),
+                ("checkout--api--x", own, False),
+                ("checkout--" + "a" * 42, own, False),
+            ):
+                with self.subTest(kind=kind, name=name, image=image):
+                    docs, _ = fixture(kind, name, image=image)
+                    arguments = (yaml.safe_dump_all(docs).encode(), kind, NAMESPACE, name, image)
+                    if allowed:
+                        review(*arguments)
+                    else:
+                        with self.assertRaises(ValueError):
+                            review(*arguments)
+
+    def test_a_command_is_a_list_of_words(self):
+        for command, allowed in (
+            (["python", "worker.py"], True),
+            ([], False),
+            ("python worker.py", False),
+            (["python", 3], False),
+            (["python", ""], False),
+            (None, False),
+        ):
+            for kind in self.kinds:
+                with self.subTest(kind=kind, command=command):
+                    docs, pod = fixture(kind)
+                    pod["containers"][0]["command"] = command
+                    if allowed:
+                        check(kind, docs)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check(kind, docs)
+
     def test_boundaries_for_every_controller(self):
         for kind in self.kinds:
             for group, change in (

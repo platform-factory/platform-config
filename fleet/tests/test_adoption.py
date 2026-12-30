@@ -85,7 +85,7 @@ class Adoption(unittest.TestCase):
                         app["spec"]["source"],
                         {
                             "repoURL": github + name,
-                            "path": f"k8s/{overlay}",
+                            "path": f"k8s/{overlay}/{name}",
                             "targetRevision": "main",
                         },
                     )

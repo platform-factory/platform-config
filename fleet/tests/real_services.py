@@ -10,7 +10,6 @@ from pathlib import Path
 
 import yaml
 
-FOLDERS = {"development": "dev", "staging": "staging", "production": "prod"}
 KINDS = ["AppProject", "Application", "ServiceAccount"]
 apps, *charts = map(Path, sys.argv[1:])
 fleet = yaml.safe_load((Path(__file__).parent.parent / "dev/values.yaml").read_text())
@@ -20,18 +19,26 @@ if not files or not charts:
 
 for chart in charts:
     for file in files:
-        listed = yaml.safe_load(file.read_text())["environments"]
-        for environment, folder in FOLDERS.items():
+        service = yaml.safe_load(file.read_text())
+        # A file in the format before several workloads lists its environments itself.
+        workloads = service.get("workloads", [file.stem])
+        if service.get("state") == "retired":  # Its path may no longer exist.
+            stages = []
+        else:
+            stages = service.get("environments") or fleet["paths"].get(service.get("pathVersion"), [])
+        for environment, settings in fleet["environments"].items():
+            folder = settings["folder"]
             platform = {
                 "domain": file.parent.name, "name": file.stem, "environment": environment, "folder": folder,
                 "gitOwner": "platform-factory", "projectId": f"example-{folder}-platform",
                 "registry": fleet["workloadRegistry"],
+                "paths": [{"name": name, "stages": order} for name, order in fleet["paths"].items()],
             }
             command = [os.environ.get("HELM", "helm"), "template", "service", str(chart), "-n", "argocd", "-f", str(file), "-f", "-"]
             result = subprocess.run(command, input=json.dumps({"platform": platform}), text=True, capture_output=True)
             if result.returncode:
                 sys.exit(f"{file} does not render for {environment} with {chart}: {result.stderr}")
             made = sorted(o["kind"] for o in yaml.safe_load_all(result.stdout) if o)
-            if made != (KINDS if environment in listed else []):
+            if made != (sorted(KINDS * len(workloads)) if environment in stages else []):
                 sys.exit(f"{file} makes {made} in {environment} with {chart}")
     print(f"{chart}: {len(files)} services render in every environment")

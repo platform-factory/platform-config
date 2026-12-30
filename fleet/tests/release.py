@@ -18,6 +18,11 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def split(text, separator):
+    """Kubernetes has this built in. cel-python does not."""
+    return celtypes.ListType(celtypes.StringType(x) for x in text.split(separator))
+
+
 def permitted(policy, obj, username="reviewer"):
     env = Environment()
     scope = {
@@ -27,7 +32,8 @@ def permitted(policy, obj, username="reviewer"):
     }
 
     def evaluate(expression):
-        return env.program(env.compile(expression)).evaluate(scope)
+        program = env.program(env.compile(expression), functions={"split": split})
+        return program.evaluate(scope)
 
     for variable in policy.get("variables", []):
         scope["variables"][variable["name"]] = evaluate(variable["expression"])

@@ -24,12 +24,17 @@ registry=$("${PYTHON:-python3}" -c 'import sys,yaml; print(yaml.safe_load(open(s
   "$(dirname "$0")/../dev/values.yaml")
 entry=$(curl -q -fsS --max-time 15 https://raw.githubusercontent.com/platform-factory/platform-apps/main/orders/hello-world.yaml) ||
   fail "Could not read Hello World's file in platform-apps"
+# A file in the format before several workloads lists its environments and has one folder.
 release=$("${PYTHON:-python3}" -c 'import json,sys,yaml
+registry, environment, fleet = sys.argv[1:]
 service = yaml.safe_load(sys.stdin)
-if sys.argv[2] not in service["environments"]:
-    sys.exit("platform-apps does not list Hello World here")
-print(json.dumps({"image": sys.argv[1] + "/hello-world", "revision": "main", "repositoryId": service["repositoryId"]}))' \
-  "$registry" "$environment" <<<"$entry") || fail "Invalid Hello World file"
+old = "environments" in service
+stages = service["environments"] if old else yaml.safe_load(open(fleet))["paths"].get(service["pathVersion"], [])
+if environment not in stages or service.get("state") == "retired":
+    sys.exit("platform-apps does not place Hello World here")
+print(json.dumps({"image": registry + "/hello-world", "revision": "main", "repositoryId": service["repositoryId"],
+                  "folder": "" if old else "/hello-world"}))' \
+  "$registry" "$environment" "$(dirname "$0")/../dev/values.yaml" <<<"$entry") || fail "Invalid Hello World file"
 
 verify() {
   local namespace=$1 predicate=$2
@@ -50,7 +55,7 @@ verify argocd "$healthy"' and .spec.destination.namespace == "argocd" and
   applications.argoproj.io/workload-root
 verify argocd "$healthy"' and .spec.destination.namespace == "orders" and
   .spec.source.repoURL == "https://github.com/platform-factory/hello-world" and
-  .spec.source.path == ("k8s/" + $overlay) and .spec.source.targetRevision == $r.revision and
+  .spec.source.path == ("k8s/" + $overlay + $r.folder) and .spec.source.targetRevision == $r.revision and
   (.status.sync.revision | test("^[a-f0-9]{40}$")) and .spec.syncPolicy.automated.selfHeal == true and
   .metadata.annotations["platform.thecloudgeek.io/image"] == $r.image and
   .metadata.annotations["platform.thecloudgeek.io/repository-id"] == $r.repositoryId and
@@ -61,7 +66,7 @@ verify argocd "$healthy" applications.argoproj.io/service-orders-hello-world
 # Hello World's repository names the release. Read it at the commit Argo CD deployed.
 commit=$("${k[@]}" -n argocd get applications.argoproj.io/orders-hello-world \
   -o 'jsonpath={.status.sync.revision}' --request-timeout=20s)
-folder_url="https://raw.githubusercontent.com/platform-factory/hello-world/$commit/k8s/$overlay"
+folder_url="https://raw.githubusercontent.com/platform-factory/hello-world/$commit/k8s/$overlay$(jq -r .folder <<<"$release")"
 # The last line of the answer is the HTTP status.
 answer=$(curl -q -sS --max-time 15 -w '\n%{http_code}' "$folder_url/values.yaml") ||
   fail "Could not download the release at $commit"

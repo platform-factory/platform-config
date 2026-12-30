@@ -4,11 +4,24 @@ environment: development
 platformProjectId: ""
 approvedDomains: []
 controllerRevision: ""
+# The environments of this installation. A fork chooses its own names. The folder is
+# the one in each service's repository, k8s/<folder>, and is part of the cluster's
+# project name. "production: true" is what lets an environment have public addresses,
+# whatever it is called.
+environments:
+  development: {folder: dev, production: false}
+  staging: {folder: staging, production: false}
+  production: {folder: prod, production: true}
+# The ways a release may move through them, in order. A service's file in
+# platform-apps names one. Services rely on a published version, so never change or
+# remove it. Add the next number instead.
+paths:
+  reference@1: [development, staging, production]
 # The services themselves are listed in platform-apps. These two lines are the
 # platform's half. In a fork, use your own registry and commit.
 #
-# Every service image must be <workloadRegistry>/<service name>.
+# Every image must be <workloadRegistry>/<service name>. A service's workloads share it.
 workloadRegistry: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads
 # The commit of this repository whose fleet/service chart renders each service.
 # Merge a change to that chart first, then name its commit here.
-serviceRevision: "29c217821df3242d1e120a66279008b253eea7c0"
+serviceRevision: "13ea5adff81d7e9ae5b342d2aa8cd7c58fb9331c"

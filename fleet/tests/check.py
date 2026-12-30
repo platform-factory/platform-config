@@ -18,6 +18,7 @@ REGISTRY = "us-central1-docker.pkg.dev/example-mgmt/workloads"
 TAG = ":a1b2c3d4e5f6-20260101T090000Z"
 DIGEST = "@sha256:" + "1" * 64
 ENVIRONMENTS = {"development": "dev", "staging": "staging", "production": "prod"}
+PATH_VERSION = "reference@1"
 SERVICE = {
     "domain": "orders",
     "name": "hello-world",
@@ -145,11 +146,12 @@ def render_file(root, path, contents, *, invalid=False):
 
 
 def service_file(service, **changes):
-    """The contents of a service's platform-apps file."""
+    """The contents of a platform-apps file for a service with one workload."""
     fields = {
         "repositoryId": service["repositoryId"],
-        "profile": service["profile"],
-        "environments": list(ENVIRONMENTS),
+        "pathVersion": PATH_VERSION,
+        "state": "active",
+        "workloads": {service["name"]: {"profile": service["profile"]}},
     }
     return yaml.safe_dump(fields | changes)
 
@@ -248,7 +250,7 @@ class Placements(unittest.TestCase):
                 self.assertEqual(
                     app["spec"]["source"],
                     {
-                        "path": "k8s/" + overlay,
+                        "path": f"k8s/{overlay}/hello-world",
                         "repoURL": f"https://github.com/{OWNER}/hello-world",
                         "targetRevision": "main",
                     },
@@ -395,6 +397,8 @@ class Fleet(unittest.TestCase):
             defaults.keys(),
             {
                 "environment",
+                "environments",
+                "paths",
                 "platformProjectId",
                 "approvedDomains",
                 "controllerRevision",
