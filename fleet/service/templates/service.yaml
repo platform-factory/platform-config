@@ -1,45 +1,90 @@
 {{- /*
-One platform-apps file, <domain>/<name>.yaml, becomes three objects: the service's
-identity, the Argo CD project that limits what its repository may create, and the
-Argo CD Application that deploys it.
+One platform-apps file, <domain>/<application>.yaml, becomes three objects for each
+workload it lists: the workload's identity, the Argo CD project that limits what its
+folder may create, and the Argo CD Application that deploys that folder.
 
-The file is data only. It chooses repositoryId, profile and environments. The
+The file is data only. It chooses repositoryId, pathVersion, state and workloads. The
 platform values come from the cluster's own reviewed commit and win over anything
 the file says.
 
-An environment the file does not list gets nothing. Objects that already exist
+An environment outside the file's path gets nothing. Objects that already exist
 there stay until a person removes them: see "Stop a service" in platform-apps.
 */ -}}
 {{- $p := .Values.platform }}
-{{- $app := printf "%s-%s" $p.domain $p.name }}
-{{- if or (eq $p.name "default") (eq $p.name $p.domain) (gt (len $app) 53) }}
-{{- fail "a service cannot be named default or like its domain, and <domain>-<service> has at most 53 characters" }}
+{{- if or (eq $p.name "default") (eq $p.name $p.domain) }}
+{{- fail "a service cannot be named default or like its domain" }}
 {{- end }}
-{{- if has $p.environment .Values.environments }}
+{{- $stages := list }}
+{{- $folders := dict }}
+{{- /* A list, because Helm would merge a map with one written in the file. */}}
+{{- $paths := dict }}
+{{- range $p.paths }}
+  {{- $_ := set $paths .name .stages }}
+{{- end }}
+{{- if .Values.workloads }}
+  {{- /* A retired application may name a path that no longer exists. */}}
+  {{- if eq .Values.state "active" }}
+    {{- if not (hasKey $paths .Values.pathVersion) }}
+      {{- fail (printf "this cluster does not know the path %s" .Values.pathVersion) }}
+    {{- end }}
+    {{- $stages = get $paths .Values.pathVersion }}
+  {{- end }}
+  {{- range $workload, $_ := .Values.workloads }}
+    {{- $_ := set $folders $workload (printf "k8s/%s/%s" $p.folder $workload) }}
+  {{- end }}
+{{- else }}
+  {{- /* The format before several workloads. Remove this once no file uses it. */}}
+  {{- $stages = .Values.environments }}
+  {{- $_ := set $folders $p.name (printf "k8s/%s" $p.folder) }}
+{{- end }}
+{{- range $workload, $folder := $folders }}
+  {{- $profile := $.Values.profile }}
+  {{- if $.Values.workloads }}
+    {{- $profile = (get $.Values.workloads $workload).profile }}
+  {{- end }}
+  {{- /*
+  The name in the cluster. No name may contain "--", so the part before it is always
+  the application. The clusters' image rule relies on that.
+  */}}
+  {{- $name := ternary $p.name (printf "%s--%s" $p.name $workload) (eq $workload $p.name) }}
+  {{- $app := printf "%s-%s" $p.domain $name }}
+  {{- /* Argo CD uses it as a Helm release name. */}}
+  {{- if gt (len $app) 53 }}
+    {{- fail (printf "%s has more than 53 characters" $app) }}
+  {{- end }}
+  {{- if has $p.environment $stages }}
+    {{- $values := dict "root" $ "name" $name "app" $app "folder" $folder "profile" $profile }}
+    {{- include "service.workload" $values }}
+  {{- end }}
+{{- end }}
+{{- define "service.workload" }}
+{{- $p := .root.Values.platform }}
 {{- $repo := printf "https://github.com/%s/%s" $p.gitOwner $p.name }}
 {{- $keep := "Prune=false,Delete=false" }}
+---
 # The identity the cluster's image rule demands. No ServiceAccount, no pods.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $p.name | quote }}
+  name: {{ .name | quote }}
   namespace: {{ $p.domain | quote }}
   labels:
-    {{- include "service.labels" . | nindent 4 }}
-    app.kubernetes.io/name: {{ $p.name | quote }}
+    {{- include "service.labels" .root | nindent 4 }}
+    app.kubernetes.io/name: {{ .name | quote }}
   annotations:
     argocd.argoproj.io/sync-options: {{ $keep }}
     argocd.argoproj.io/sync-wave: "-2"
     platform.thecloudgeek.io/workload-pool: {{ printf "%s.svc.id.goog" $p.projectId | quote }}
-    platform.thecloudgeek.io/repository-id: {{ .Values.repositoryId | quote }}
+    platform.thecloudgeek.io/repository-id: {{ .root.Values.repositoryId | quote }}
     platform.thecloudgeek.io/domain-project: {{ printf "%s%s" (trimSuffix "platform" $p.projectId) $p.domain | quote }}
 automountServiceAccountToken: false
 ---
-# What the service's own repository may create, and where.
+# What this workload's folder may create, and where. The list of kinds is what
+# keeps a workload to its registered profile.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
-  name: {{ $app }}
+  name: {{ .app }}
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-options: {{ $keep }}
@@ -56,38 +101,38 @@ spec:
   clusterResourceBlacklist:
     - {group: "*", kind: "*"}
   namespaceResourceWhitelist:
-    {{- if has .Values.profile (list "http" "worker") }}
+    {{- if has .profile (list "http" "worker") }}
     - {group: apps, kind: Deployment}
-    {{- if eq .Values.profile "http" }}
+    {{- if eq .profile "http" }}
     - {group: "", kind: Service}
     {{- end }}
     {{- else }}
-    - {group: batch, kind: {{ ternary "Job" "CronJob" (eq .Values.profile "job") }}}
+    - {group: batch, kind: {{ ternary "Job" "CronJob" (eq .profile "job") }}}
     {{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ $app }}
+  name: {{ .app }}
   namespace: argocd
   labels:
-    {{- include "service.labels" . | nindent 4 }}
+    {{- include "service.labels" .root | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-options: {{ $keep }}
     argocd.argoproj.io/sync-wave: "1"
-    platform.thecloudgeek.io/repository-id: {{ .Values.repositoryId | quote }}
+    platform.thecloudgeek.io/repository-id: {{ .root.Values.repositoryId | quote }}
     platform.thecloudgeek.io/image: {{ printf "%s/%s" $p.registry $p.name | quote }}
 spec:
-  project: {{ $app }}
+  project: {{ .app }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ $p.domain | quote }}
   source:
     repoURL: {{ $repo | quote }}
     targetRevision: "main"
-    path: k8s/{{ $p.folder }}
+    path: {{ .folder }}
   syncPolicy:
-    {{- if has .Values.profile (list "http" "worker") }}
+    {{- if has .profile (list "http" "worker") }}
     # The service repository decides what runs. A merge there is the release.
     automated:
       selfHeal: true

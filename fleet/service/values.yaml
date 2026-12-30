@@ -1,2 +1,2 @@
-# The platform-apps file supplies repositoryId, profile and environments.
+# The platform-apps file supplies repositoryId, pathVersion, state and workloads.
 # The fleet chart supplies platform. Neither has a default here.

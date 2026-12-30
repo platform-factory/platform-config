@@ -125,7 +125,7 @@ class Files(unittest.TestCase):
             ("orders/default.yaml", limits),
             ("orders/orders.yaml", limits),
             # One character more than Helm allows for a release name.
-            ("a-domain-of-22-letters/" + "b" * 31 + ".yaml", limits),
+            ("a-domain-of-22-letters/" + "b" * 31 + ".yaml", "more than 53 characters"),
         ):
             with self.subTest(path=path):
                 self.refused(reason, path=path)

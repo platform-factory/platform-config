@@ -1,16 +1,43 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["repositoryId", "profile", "environments", "platform"],
+  "required": ["repositoryId", "platform"],
   "additionalProperties": false,
   "definitions": {
     "name": {"type": "string", "maxLength": 40, "pattern": "^[a-z]([a-z0-9]*(-[a-z0-9]+)*)?$"},
-    "environment": {"enum": ["development", "staging", "production"]}
+    "path": {"type": "string", "maxLength": 60, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*@[1-9][0-9]{0,3}$"},
+    "profile": {"enum": ["http", "worker", "job", "cronjob"]}
   },
+  "if": {"anyOf": [{"required": ["profile"]}, {"required": ["environments"]}]},
+  "then": {
+    "$comment": "The format before several workloads. Remove it once no file uses it.",
+    "required": ["profile", "environments"],
+    "properties": {"pathVersion": false, "state": false, "workloads": false}
+  },
+  "else": {"required": ["pathVersion", "state", "workloads"]},
   "properties": {
     "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
-    "profile": {"enum": ["http", "worker", "job", "cronjob"]},
-    "environments": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/definitions/environment"}},
+    "pathVersion": {"$ref": "#/definitions/path"},
+    "state": {"enum": ["active", "retired"]},
+    "workloads": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$comment": "Helm reads some bare words, such as y and no, as true or false. Such a name would change.",
+        "allOf": [
+          {"$ref": "#/definitions/name"},
+          {"not": {"enum": ["default", "y", "n", "yes", "no", "on", "off", "true", "false", "null"]}}
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["profile"],
+        "additionalProperties": false,
+        "properties": {"profile": {"$ref": "#/definitions/profile"}}
+      }
+    },
+    "profile": {"$ref": "#/definitions/profile"},
+    "environments": {"type": "array", "uniqueItems": true, "items": {"enum": ["development", "staging", "production"]}},
     "platform": {
       "type": "object",
       "required": ["domain", "name", "environment", "folder", "gitOwner", "projectId", "registry"],
@@ -18,8 +45,25 @@
       "properties": {
         "domain": {"$ref": "#/definitions/name"},
         "name": {"$ref": "#/definitions/name"},
-        "environment": {"$ref": "#/definitions/environment"},
-        "folder": {"enum": ["dev", "staging", "prod"]},
+        "environment": {"$ref": "#/definitions/name"},
+        "folder": {"$ref": "#/definitions/name"},
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "stages"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"$ref": "#/definitions/path"},
+              "stages": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"$ref": "#/definitions/name"}
+              }
+            }
+          }
+        },
         "gitOwner": {"type": "string", "maxLength": 39, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
         "projectId": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"},
         "registry": {"type": "string", "pattern": "^[a-z0-9.-]+(/[a-z0-9-]+)+$"}
