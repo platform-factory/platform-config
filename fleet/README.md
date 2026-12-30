@@ -21,8 +21,6 @@ The ApplicationSet uses only each file's path, so a file with wrong values break
 
 Every workload of a service runs the service's one image, `<workloadRegistry>/<service>`. Only a workload's own Application may make its Deployment, Service, Job or CronJob, under its own name and with its own ServiceAccount, and only the kinds its profile needs. So one service cannot act as another, and a web server cannot act as the job beside it. It does not stop a person with direct access to the cluster, who can write the mark by hand. It needs Argo CD's *annotation tracking*, its default, where Argo CD writes the owning Application's name into the `argocd.argoproj.io/tracking-id` annotation on each object. If you switch Argo CD to label tracking, expect the cluster to refuse Argo CD's later creates and changes of a Deployment, Service, Job or CronJob. Running pods keep running.
 
-A file may still have the format from before several workloads, with one `profile` and a list of `environments`. It deploys `k8s/<environment folder>` itself. That format goes once no file uses it.
-
 ## Environments and paths
 
 [values.yaml](dev/values.yaml) lists the environments and the paths between them:

@@ -2,4 +2,4 @@ apiVersion: v2
 name: service
 description: Turn one platform-apps file into each workload's identity, limits and Argo CD Application.
 type: application
-version: 0.2.0
+version: 0.3.0

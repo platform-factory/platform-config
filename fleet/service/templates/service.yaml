@@ -1,5 +1,5 @@
 {{- /*
-One platform-apps file, <domain>/<application>.yaml, becomes three objects for each
+One platform-apps file, <domain>/<service>.yaml, becomes three objects for each
 workload it lists: the workload's identity, the Argo CD project that limits what its
 folder may create, and the Argo CD Application that deploys that folder.
 
@@ -14,37 +14,23 @@ there stay until a person removes them: see "Stop a service" in platform-apps.
 {{- if or (eq $p.name "default") (eq $p.name $p.domain) }}
 {{- fail "a service cannot be named default or like its domain" }}
 {{- end }}
-{{- $stages := list }}
-{{- $folders := dict }}
 {{- /* A list, because Helm would merge a map with one written in the file. */}}
 {{- $paths := dict }}
 {{- range $p.paths }}
   {{- $_ := set $paths .name .stages }}
 {{- end }}
-{{- if .Values.workloads }}
-  {{- /* A retired application may name a path that no longer exists. */}}
-  {{- if eq .Values.state "active" }}
-    {{- if not (hasKey $paths .Values.pathVersion) }}
-      {{- fail (printf "this cluster does not know the path %s" .Values.pathVersion) }}
-    {{- end }}
-    {{- $stages = get $paths .Values.pathVersion }}
+{{- /* A retired service may name a path that no longer exists. */}}
+{{- $stages := list }}
+{{- if eq .Values.state "active" }}
+  {{- if not (hasKey $paths .Values.pathVersion) }}
+    {{- fail (printf "this cluster does not know the path %s" .Values.pathVersion) }}
   {{- end }}
-  {{- range $workload, $_ := .Values.workloads }}
-    {{- $_ := set $folders $workload (printf "k8s/%s/%s" $p.folder $workload) }}
-  {{- end }}
-{{- else }}
-  {{- /* The format before several workloads. Remove this once no file uses it. */}}
-  {{- $stages = .Values.environments }}
-  {{- $_ := set $folders $p.name (printf "k8s/%s" $p.folder) }}
+  {{- $stages = get $paths .Values.pathVersion }}
 {{- end }}
-{{- range $workload, $folder := $folders }}
-  {{- $profile := $.Values.profile }}
-  {{- if $.Values.workloads }}
-    {{- $profile = (get $.Values.workloads $workload).profile }}
-  {{- end }}
+{{- range $workload, $settings := .Values.workloads }}
   {{- /*
   The name in the cluster. No name may contain "--", so the part before it is always
-  the application. The clusters' image rule relies on that.
+  the service. The clusters' image rule relies on that.
   */}}
   {{- $name := ternary $p.name (printf "%s--%s" $p.name $workload) (eq $workload $p.name) }}
   {{- $app := printf "%s-%s" $p.domain $name }}
@@ -53,7 +39,8 @@ there stay until a person removes them: see "Stop a service" in platform-apps.
     {{- fail (printf "%s has more than 53 characters" $app) }}
   {{- end }}
   {{- if has $p.environment $stages }}
-    {{- $values := dict "root" $ "name" $name "app" $app "folder" $folder "profile" $profile }}
+    {{- $folder := printf "k8s/%s/%s" $p.folder $workload }}
+    {{- $values := dict "root" $ "name" $name "app" $app "folder" $folder "profile" $settings.profile }}
     {{- include "service.workload" $values }}
   {{- end }}
 {{- end }}

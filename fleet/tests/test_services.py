@@ -47,11 +47,6 @@ state: active
 workloads:
   hello-world: {profile: http}
 """
-# The format before several workloads. Remove it once no file uses it.
-OLD = """repositoryId: "12345"
-profile: http
-environments: [development, staging, production]
-"""
 CHECKOUT = "orders/checkout.yaml"
 SEVERAL = """repositoryId: "123456"
 pathVersion: reference@1
@@ -109,43 +104,19 @@ class Files(unittest.TestCase):
             ("capital in a workload", GOOD.replace("hello-world:", "Api:"), "propertyName 'Api'"),
             ("two hyphens in a workload", GOOD.replace("hello-world:", "a--b:"), "propertyName 'a--b'"),
             ("setting in a workload", GOOD.replace("http", "http, image: x"), "properties 'image'"),
-            ("both formats", GOOD + "profile: http\n", "false schema"),
-            ("both lists", GOOD + "environments: [development]\n", "false schema"),
+            ("profile of the service", GOOD + "profile: http\n", "properties 'profile' not allowed"),
+            ("environments", GOOD + "environments: [development]\n", "properties 'environments' not allowed"),
         ):
             with self.subTest(label):
                 self.refused(reason, contents)
-        for key in ("repositoryId", "pathVersion", "state"):
+        for key in ("repositoryId", "pathVersion", "state", "workloads"):
             with self.subTest(missing=key):
-                lines = [x for x in GOOD.splitlines() if not x.startswith(key)]
-                self.refused(f"missing property '{key}'", "\n".join(lines))
+                contents = yaml.safe_load(GOOD)
+                del contents[key]
+                self.refused(f"missing property '{key}'", yaml.safe_dump(contents))
 
-    def test_the_old_format_still_works_and_mistakes_in_it_are_refused(self):
-        old = render_file(self.root, PATH, OLD)
-        new = render_file(self.root, PATH, GOOD)
-        self.assertEqual(len(old), 3)
-        # Moving a file to the new format changes the folder and nothing else.
-        (before,), (after,) = select(old, "Application"), select(new, "Application")
-        self.assertEqual(before["spec"]["source"].pop("path"), "k8s/prod")
-        self.assertEqual(after["spec"]["source"].pop("path"), "k8s/prod/hello-world")
-        self.assertEqual(old, new)
-        for label, contents, reason in (
-            ("misspelled environment", OLD.replace("staging", "prod"), "/environments"),
-            ("repeated environment", OLD.replace("staging", "development"), "/environments"),
-            ("environments as text", re.sub(r"\[.*]", "production", OLD), "/environments"),
-            ("null environments", re.sub(r"\[.*]", "null", OLD), "environments"),
-            ("no profile", OLD.replace("profile: http\n", ""), "missing property 'profile'"),
-            ("no environments", OLD.split("environments")[0], "missing property 'environments'"),
-        ):
-            with self.subTest(label):
-                self.refused(reason, contents)
-        for environment in ENVIRONMENTS:
-            others = [e for e in ENVIRONMENTS if e != environment]
-            root = fleet(environment)
-            for listed, count in (([environment], 3), (others, 0), ([], 0)):
-                with self.subTest(environment=environment, listed=listed):
-                    contents = re.sub(r"\[.*]", json.dumps(listed), OLD)
-                    self.assertEqual(len(render_file(root, PATH, contents)), count)
-        # The platform decides these, so a file that sets one is refused, not ignored.
+    def test_a_file_cannot_set_what_the_platform_decides(self):
+        # Refused, not ignored.
         for key, value in (
             ("image", REGISTRY + "/other" + TAG),
             ("revision", "feature"),
