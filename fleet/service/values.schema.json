@@ -1,20 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["repositoryId", "platform"],
+  "required": ["repositoryId", "pathVersion", "state", "workloads", "platform"],
   "additionalProperties": false,
   "definitions": {
     "name": {"type": "string", "maxLength": 40, "pattern": "^[a-z]([a-z0-9]*(-[a-z0-9]+)*)?$"},
     "path": {"type": "string", "maxLength": 60, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*@[1-9][0-9]{0,3}$"},
     "profile": {"enum": ["http", "worker", "job", "cronjob"]}
   },
-  "if": {"anyOf": [{"required": ["profile"]}, {"required": ["environments"]}]},
-  "then": {
-    "$comment": "The format before several workloads. Remove it once no file uses it.",
-    "required": ["profile", "environments"],
-    "properties": {"pathVersion": false, "state": false, "workloads": false}
-  },
-  "else": {"required": ["pathVersion", "state", "workloads"]},
   "properties": {
     "repositoryId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
     "pathVersion": {"$ref": "#/definitions/path"},
@@ -36,8 +29,6 @@
         "properties": {"profile": {"$ref": "#/definitions/profile"}}
       }
     },
-    "profile": {"$ref": "#/definitions/profile"},
-    "environments": {"type": "array", "uniqueItems": true, "items": {"enum": ["development", "staging", "production"]}},
     "platform": {
       "type": "object",
       "required": ["domain", "name", "environment", "folder", "gitOwner", "projectId", "registry"],

@@ -20,12 +20,8 @@ if not files or not charts:
 for chart in charts:
     for file in files:
         service = yaml.safe_load(file.read_text())
-        # A file in the format before several workloads lists its environments itself.
-        workloads = service.get("workloads", [file.stem])
-        if service.get("state") == "retired":  # Its path may no longer exist.
-            stages = []
-        else:
-            stages = service.get("environments") or fleet["paths"].get(service.get("pathVersion"), [])
+        # A retired service's path may no longer exist.
+        stages = [] if service["state"] == "retired" else fleet["paths"][service["pathVersion"]]
         for environment, settings in fleet["environments"].items():
             folder = settings["folder"]
             platform = {
@@ -39,6 +35,6 @@ for chart in charts:
             if result.returncode:
                 sys.exit(f"{file} does not render for {environment} with {chart}: {result.stderr}")
             made = sorted(o["kind"] for o in yaml.safe_load_all(result.stdout) if o)
-            if made != (sorted(KINDS * len(workloads)) if environment in stages else []):
+            if made != (sorted(KINDS * len(service["workloads"])) if environment in stages else []):
                 sys.exit(f"{file} makes {made} in {environment} with {chart}")
     print(f"{chart}: {len(files)} services render in every environment")
