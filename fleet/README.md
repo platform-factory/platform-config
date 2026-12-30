@@ -44,7 +44,7 @@ approvedDomains:
     bindings: []
 ```
 
-Each approved domain must have an explicit list of bindings, which may be empty. A binding no longer selects a service. Secret delivery and telemetry still read it, so **a new service gets no secrets or telemetry yet**. The chart makes no controller Application unless management sends `controllers`, and no secret rule unless a binding has `secretNames`. A binding contains the service's name, profile, numeric repository ID as a string, exact `owner/name` repository, registry revision and registration revision. Each revision is a full commit. The chart rejects foreign origins and mixed registry snapshots.
+Each approved domain must have an explicit list of bindings, which may be empty. A binding no longer selects a service. Secret delivery and telemetry still read it, so **a new service gets no secrets or telemetry yet**. The chart makes no controller Application unless `controllers` is set, and no secret rule unless a binding has `secretNames`. A binding contains the service's name, profile, numeric repository ID as a string, exact `owner/name` repository, registry revision and registration revision. Each revision is a full commit. The chart rejects foreign origins and mixed registry snapshots.
 
 The chart refuses these domain names. One refused name stops the cluster's whole root from rendering.
 
@@ -172,7 +172,7 @@ python3 -B fleet/tests/real_services.py ../platform-apps fleet/service
 
 [real_services.py](tests/real_services.py) renders every service file with the chart you name. It fails if a file does not render, or makes the wrong objects for its environments. The required check on pull requests runs it too, so a fork needs its own platform-apps with at least one service file. Set `HELM` if Helm is not on your path. A pass does not authenticate a reviewer, verify a signed image or issue deployment authority.
 
-The first digest-pinned Orders releases and controller pin are historical and live under [test fixtures](tests/fixtures/). The release gate that replayed them is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
+The first digest-pinned Orders releases and controller pin are historical. See [the last version of those files](https://github.com/platform-factory/platform-config/tree/52e2a757cc3f71b74a41269582e94972b007a0a8/fleet/tests/fixtures). The release gate that replayed them is [archived](https://github.com/platform-factory/platform-factory/blob/main/docs/production-controls.md).
 
 ## Removal and limits
 
@@ -184,7 +184,7 @@ This chart does not install a service mesh, database or custom telemetry backend
 
 ## Private traffic tests
 
-The [standalone Envoy test](https://github.com/platform-factory/edge-config/tree/main/fleet/private) forwarded authenticated requests to the private Orders service. The [Istio test](mesh/) used a separate namespace and a copy of the Hello World image to check service identity and strict mutual TLS. Neither test enables a public endpoint or adds a mesh to the domain baseline.
+The [standalone Envoy test](https://github.com/platform-factory/edge-config/tree/main/fleet/private) forwarded authenticated requests to the private Orders service. The [Istio test](https://github.com/platform-factory/platform-config/tree/52e2a757cc3f71b74a41269582e94972b007a0a8/fleet/mesh), linked at its last version, used a separate namespace and a copy of the Hello World image to check service identity and strict mutual TLS. Neither test enables a public endpoint or adds a mesh to the domain baseline.
 
 ## Independent controller pins
 

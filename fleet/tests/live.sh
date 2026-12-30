@@ -71,12 +71,6 @@ case ${answer##*$'\n'} in
 i = yaml.safe_load(sys.stdin)["workload"]["image"]
 print(i["repository"] + ":" + i["tag"])' <<<"${answer%$'\n'*}") || fail "Could not read the release at $commit"
     ;;
-  404)
-    # A commit from before this environment moved to the workload chart.
-    image=$(curl -q -fsS --max-time 15 "$folder_url/kustomization.yaml" | "${PYTHON:-python3}" -c 'import sys,yaml
-(i,) = yaml.safe_load(sys.stdin)["images"]
-print(i["newName"] + ":" + i["newTag"])') || fail "Could not read the release at $commit"
-    ;;
   *) fail "Could not download the release at $commit, got HTTP ${answer##*$'\n'}" ;;
 esac
 [[ $image == "$(jq -r .image <<<"$release")":* ]] || fail "Unexpected image repository $image"

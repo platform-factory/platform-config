@@ -12,7 +12,7 @@ Every workload cluster follows the same rules, and a team cannot loosen them fro
 | Give a service a web address | [Public web addresses](fleet/README.md#public-web-addresses) |
 | Check a workload before you release it | [Container profiles](fleet/containers/) |
 | Inspect the optional controllers | [OpenTelemetry](fleet/observability/) and [Sealed Secrets](fleet/secrets/), each pinned separately |
-| Understand service identity | The [Istio test](fleet/mesh/), which used its own namespace and a second copy of the image |
+| Understand service identity | The [last version of the Istio test](https://github.com/platform-factory/platform-config/tree/52e2a757cc3f71b74a41269582e94972b007a0a8/fleet/mesh), which used its own namespace and a second copy of the image |
 
 ## How a change here takes effect
 

@@ -1,9 +1,10 @@
 {{- /*
 The public entry point, rendered only when management supplies publicRoutes.
-Management creates the address, certificate map and Cloud Armor policy, all
-named <environment>-edge. Each file under external/<domain>/ in edge-config
-becomes one public address. The gateway refuses every connection that does not
-present a client certificate signed by one of clientCas.
+platform-network declares the address, certificate map and Cloud Armor policy,
+all named <environment>-edge, and management applies them. Each file under
+external/<domain>/ in edge-config becomes one public address. The gateway
+refuses every connection that does not present a client certificate signed by
+one of clientCas.
 */ -}}
 {{- with .Values.publicRoutes }}
 {{- $edge := printf "%s-edge" (include "fleet.overlay" $) }}
