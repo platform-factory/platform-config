@@ -1,9 +1,12 @@
-"""Render trusted and rejected placements without a Kubernetes cluster."""
+"""Render the fleet chart and its services without a Kubernetes cluster."""
 
 import json
 import os
+import re
 import subprocess
+import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import yaml
@@ -11,39 +14,39 @@ import yaml
 CHART = Path(__file__).resolve().parents[1] / "dev"
 DOMAIN = {"name": "orders", "projectId": "example-dev-orders", "ready": True}
 PLATFORM = "example-dev-platform"
-IMAGE = (
-    f"us-central1-docker.pkg.dev/{PLATFORM}/workloads/hello-world@sha256:" + "1" * 64
-)
-RELEASE = {
+REGISTRY = "us-central1-docker.pkg.dev/example-mgmt/workloads"
+TAG = ":a1b2c3d4e5f6-20260101T090000Z"
+DIGEST = "@sha256:" + "1" * 64
+ENVIRONMENTS = {"development": "dev", "staging": "staging", "production": "prod"}
+SERVICE = {
     "domain": "orders",
     "name": "hello-world",
     "repositoryId": "12345",
-    "revision": "deadbeef" * 5,
-    "approved": True,
-    "image": IMAGE,
+    "profile": "http",
+    "image": f"{REGISTRY}/hello-world{TAG}",
 }
 
-# Synthetic registration inputs for chart tests only. Real consumers must pass
-# an independent handoff, never derive a binding from a proposed release.
+# Synthetic registration inputs for chart tests only. Real clusters get their
+# domains and bindings from management.
 OWNER = "example-enterprise"
 
 
-def bound_domain(domain, releases):
+def bound_domain(domain, services):
     name = domain["name"]
     return dict(
         domain,
         ownerGroup=name + "-engineering",
         bindings=[
             {
-                "name": r["name"],
-                "profile": r.get("profile", "http"),
-                "repository": OWNER + "/" + r["name"],
-                "repositoryId": r["repositoryId"],
+                "name": s["name"],
+                "profile": s["profile"],
+                "repository": OWNER + "/" + s["name"],
+                "repositoryId": s["repositoryId"],
                 "registryRevision": "a" * 40,
                 "registrationRevision": "b" * 40,
             }
-            for r in releases
-            if r["domain"] == name
+            for s in services
+            if s["domain"] == name
         ],
     )
 
@@ -52,26 +55,19 @@ BASE = {
     "gitOwner": OWNER,
     "controllerRevision": "",
     "platformProjectId": PLATFORM,
-    "approvedDomains": [bound_domain(DOMAIN, [RELEASE])],
-    "releases": [RELEASE],
+    "approvedDomains": [bound_domain(DOMAIN, [SERVICE])],
+    "workloadRegistry": REGISTRY,
 }
 
 
-def render(values, *, invalid=False, value_file=None):
+def template(chart, values, *, files=(), name="test", namespace="argocd", invalid=False):
+    """Run Helm. The files come first, so the values win, as in Argo CD."""
+    command = [os.getenv("HELM", "helm"), "template", name, str(chart)]
+    command += ["--namespace", namespace, "--kube-version", "1.34.0"]
+    for file in files:
+        command += ["-f", str(file)]
     proc = subprocess.run(
-        [
-            os.getenv("HELM", "helm"),
-            "template",
-            "test",
-            str(CHART),
-            "--namespace",
-            "argocd",
-            "--kube-version",
-            "1.34.0",
-            *(["-f", str(value_file)] if value_file else []),
-            "-f",
-            "-",
-        ],
+        [*command, "-f", "-"],
         input=json.dumps(values),
         text=True,
         capture_output=True,
@@ -80,113 +76,227 @@ def render(values, *, invalid=False, value_file=None):
     if invalid:
         if proc.returncode == 0:
             raise AssertionError(f"Unexpected success: {values}")
-        if "schema" not in proc.stderr and "execution error" not in proc.stderr:
+        if not any(
+            reason in proc.stderr
+            for reason in ("schema", "execution error", "failed to parse")
+        ):
             raise AssertionError(proc.stderr)
-        return None
+        return proc.stderr
     if proc.returncode:
         raise AssertionError(proc.stderr)
     return list(filter(None, yaml.safe_load_all(proc.stdout)))
+
+
+def render(values, *, invalid=False, value_file=None):
+    files = [value_file] if value_file else []
+    return template(CHART, values, files=files, invalid=invalid)
+
+
+def generated(root, path):
+    """The Application that the chart's ApplicationSet makes for one platform-apps file.
+
+    This stands in for Argo CD's generator. It knows only the file's path, so an
+    ApplicationSet that starts to read a file's contents fails here.
+    """
+    (services,) = [
+        a for a in select(root, "ApplicationSet") if a["metadata"]["name"] == "services"
+    ]
+    folder, _, filename = path.rpartition("/")
+    known = {
+        "{{ .path.path }}": folder,
+        "{{ .path.filename }}": filename,
+        "{{ index .path.segments 0 }}": folder.split("/")[0],
+        '{{ trimSuffix ".yaml" .path.filename }}': filename.removesuffix(".yaml"),
+    }
+
+    def fill(value):
+        if isinstance(value, dict):
+            return {k: fill(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [fill(v) for v in value]
+        if isinstance(value, str):
+            return re.sub("{{.*?}}", lambda match: known[match[0]], value)
+        return value
+
+    return fill(services["spec"]["template"])
+
+
+def render_file(root, path, contents, *, invalid=False):
+    """Render one platform-apps file the way its generated Application does."""
+    app = generated(root, path)
+    chart, files = app["spec"]["sources"]
+    helm = chart["helm"]
+    # Refuse any other Helm input, because this function would ignore it.
+    if helm.keys() != {"releaseName", "valueFiles", "valuesObject"}:
+        raise AssertionError(f"Unexpected Helm inputs {sorted(helm)}")
+    if helm["valueFiles"] != [f"${files['ref']}/{path}"]:
+        raise AssertionError(f"Unexpected value files {helm['valueFiles']}")
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "service.yaml"
+        file.write_text(contents)
+        return template(
+            CHART.parents[1] / chart["path"],
+            helm["valuesObject"],
+            files=[file],
+            name=helm["releaseName"],
+            namespace=app["spec"]["destination"]["namespace"],
+            invalid=invalid,
+        )
+
+
+def service_file(service, **changes):
+    """The contents of a service's platform-apps file."""
+    fields = {
+        "repositoryId": service["repositoryId"],
+        "profile": service["profile"],
+        "environments": list(ENVIRONMENTS),
+    }
+    return yaml.safe_dump(fields | changes)
+
+
+def render_services(root, *services):
+    """What the clusters get for these services, besides the fleet chart's own objects."""
+    return [
+        obj
+        for s in services
+        for obj in render_file(root, f"{s['domain']}/{s['name']}.yaml", service_file(s))
+    ]
 
 
 def select(objects, kind):
     return [obj for obj in objects if obj["kind"] == kind]
 
 
+def names(objects, kind):
+    return {obj["metadata"]["name"] for obj in select(objects, kind)}
+
+
 def placement(environment):
-    suffix = {"development": "dev", "staging": "staging", "production": "prod"}[
-        environment
-    ]
+    prefix = f"example-{ENVIRONMENTS[environment]}-"
     return {
         "environment": environment,
         "gitOwner": OWNER,
-        "platformProjectId": f"example-{suffix}-platform",
+        "platformProjectId": prefix + "platform",
         "approvedDomains": [
-            bound_domain(dict(DOMAIN, projectId=f"example-{suffix}-orders"), [RELEASE])
+            bound_domain(dict(DOMAIN, projectId=prefix + "orders"), [SERVICE])
         ],
+        "workloadRegistry": REGISTRY,
     }
 
 
+def values_file(environment):
+    """The file management selects for a cluster. Development uses the defaults."""
+    if environment == "development":
+        return None
+    return CHART / f"values-{environment}.yaml"
+
+
 def registration(name, profile, repository_id, domain="orders"):
-    return dict(
-        RELEASE,
-        domain=domain,
-        name=name,
-        profile=profile,
-        repositoryId=str(repository_id),
-        image=IMAGE.replace("hello-world", name),
-    )
+    # A web service or worker names a release tag, a job names one exact image.
+    version = TAG if profile in ("http", "worker") else DIGEST
+    return {
+        "domain": domain,
+        "name": name,
+        "profile": profile,
+        "repositoryId": str(repository_id),
+        "image": f"{REGISTRY}/{name}{version}",
+    }
+
+
+POLICIES = ("deployments", "services", "jobs", "cronjobs")
+
+
+def policy_names(*domains):
+    return {f"{p}.{d}.platform.thecloudgeek.io" for p in POLICIES for d in domains}
 
 
 class Placements(unittest.TestCase):
     def test_explicit_environment_selection(self):
-        for env, overlay in (("staging", "staging"), ("production", "prod")):
+        for env in ("staging", "production"):
             with self.subTest(environment=env):
                 child = placement(env)
-                path = CHART / f"values-{env}.yaml"
-                # The real handoff must clear both development defaults.
+                path = values_file(env)
                 config = yaml.safe_load(path.read_text())
-                self.assertEqual(config["releaseEnvironment"], env)
-                self.assertEqual(config["controllerRevision"], "")
-                self.assertIn("releases", config)
-                for entry in config["releases"]:
-                    self.assertEqual(entry["environment"], env)
+                self.assertEqual(
+                    config, {"releaseEnvironment": env, "controllerRevision": ""}
+                )
                 render(child, invalid=True)
                 render(placement("development"), value_file=path, invalid=True)
-                blank = render(dict(child, releases=[]), value_file=path)
-                self.assertFalse(select(blank, "Application"))
-                self.assertFalse(select(blank, "ServiceAccount"))
-                release = dict(RELEASE, environment=env, profile="http")
-                docs = render(dict(child, releases=[release]), value_file=path)
-                (app,) = select(docs, "Application")
-                self.assertEqual(app["spec"]["source"]["path"], "k8s/" + overlay)
-                self.assertEqual(
-                    app["spec"]["source"]["targetRevision"], RELEASE["revision"]
-                )
-                annotations = app["metadata"]["annotations"]
-                self.assertEqual(annotations["platform.thecloudgeek.io/image"], IMAGE)
-                self.assertEqual(
-                    annotations["platform.thecloudgeek.io/repository-id"],
-                    RELEASE["repositoryId"],
-                )
-                self.assertNotIn("automated", app["spec"]["syncPolicy"])
+                docs = render(child, value_file=path)
                 (ns,) = select(docs, "Namespace")
                 self.assertEqual(
                     ns["metadata"]["labels"]["platform.thecloudgeek.io/environment"],
                     env,
                 )
-                (account,) = select(docs, "ServiceAccount")
-                self.assertEqual(
-                    account["metadata"]["annotations"][
-                        "platform.thecloudgeek.io/workload-pool"
-                    ],
-                    child["platformProjectId"] + ".svc.id.goog",
-                )
                 for bad in (
-                    {"releases": [RELEASE]},
                     {"platformProjectId": PLATFORM},
-                    {"approvedDomains": [DOMAIN]},
+                    {"approvedDomains": [bound_domain(DOMAIN, [])]},
                     {"controllerRevision": "a" * 40},
                 ):
                     render(child | bad, invalid=True, value_file=path)
+
+    def test_service_in_each_environment(self):
+        for env, overlay in ENVIRONMENTS.items():
+            with self.subTest(environment=env):
+                child = placement(env)
+                root = render(child, value_file=values_file(env))
+                # The root makes no service itself. Each platform-apps file does.
+                self.assertFalse(select(root, "Application"))
+                self.assertFalse(select(root, "ServiceAccount"))
+                docs = render_services(root, SERVICE)
+                (app,) = select(docs, "Application")
+                self.assertEqual(
+                    app["spec"]["source"],
+                    {
+                        "path": "k8s/" + overlay,
+                        "repoURL": f"https://github.com/{OWNER}/hello-world",
+                        "targetRevision": "main",
+                    },
+                )
+                self.assertEqual(
+                    app["spec"]["syncPolicy"],
+                    {
+                        "automated": {"selfHeal": True},
+                        "syncOptions": ["FailOnSharedResource=true"],
+                    },
+                )
+                annotations = app["metadata"]["annotations"]
+                self.assertEqual(
+                    annotations["platform.thecloudgeek.io/image"],
+                    f"{REGISTRY}/hello-world",
+                )
+                self.assertEqual(
+                    annotations["platform.thecloudgeek.io/repository-id"],
+                    SERVICE["repositoryId"],
+                )
+                (account,) = select(docs, "ServiceAccount")
+                attrs = account["metadata"]["annotations"]
+                self.assertEqual(
+                    attrs["platform.thecloudgeek.io/workload-pool"],
+                    child["platformProjectId"] + ".svc.id.goog",
+                )
+                self.assertEqual(
+                    attrs["platform.thecloudgeek.io/domain-project"],
+                    child["approvedDomains"][0]["projectId"],
+                )
 
     def test_multi_domain_profiles(self):
         worker = registration("processing", "worker", 27)
         job = registration("settlement", "job", 28)
         cron = registration("summary", "cronjob", 29)
         other = registration("capture", "http", 30, "payments")
-        docs = render(
+        payments = dict(DOMAIN, name="payments", projectId="example-dev-payments")
+        services = [SERVICE, worker, job, cron, other]
+        root = render(
             dict(
                 BASE,
-                releases=[RELEASE, worker, job, cron, other],
                 approvedDomains=[
-                    bound_domain(DOMAIN, [RELEASE, worker, job, cron]),
-                    bound_domain(
-                        dict(DOMAIN, name="payments", projectId="example-dev-payments"),
-                        [other],
-                    ),
+                    bound_domain(DOMAIN, services),
+                    bound_domain(payments, services),
                 ],
             )
         )
+        docs = render_services(root, *services)
         expected = {
             "orders-hello-world": {"Deployment", "Service"},
             "orders-processing": {"Deployment"},
@@ -196,50 +306,45 @@ class Placements(unittest.TestCase):
         }
         apps = {a["metadata"]["name"]: a["spec"] for a in select(docs, "Application")}
         self.assertEqual(apps.keys(), expected.keys())
-        self.assertNotIn("automated", apps["orders-settlement"]["syncPolicy"])
+        for key in ("orders-settlement", "orders-summary"):
+            self.assertNotIn("automated", apps[key]["syncPolicy"])
         for project in select(docs, "AppProject"):
             key = project["metadata"]["name"]
             spec = project["spec"]
             self.assertEqual(
                 {x["kind"] for x in spec["namespaceResourceWhitelist"]}, expected[key]
             )
-            self.assertEqual(spec["sourceRepos"], [apps[key]["source"]["repoURL"]])
+            self.assertEqual(spec["sourceRepos"][0], apps[key]["source"]["repoURL"])
             self.assertEqual(spec["destinations"], [apps[key]["destination"]])
             self.assertEqual(apps[key]["destination"]["namespace"], key.split("-")[0])
-        policies = {
-            p["metadata"]["name"].split(".platform.")[0]: p["spec"]
-            for p in select(docs, "ValidatingAdmissionPolicy")
-        }
-        self.assertEqual(len(policies), 6)
-        self.assertEqual(len(select(docs, "ValidatingAdmissionPolicyBinding")), 6)
-        for key, approved in (
-            ("deployments.orders", [RELEASE, worker]),
-            ("deployments.payments", [other]),
-            ("jobs.orders", [job, cron]),
-        ):
-            spec = policies[key]
-            images = next(v for v in spec["variables"] if v["name"] == "images")
-            self.assertEqual(
-                json.loads(images["expression"]),
-                {r["name"]: r["image"] for r in approved},
+        expected = policy_names("orders", "payments")
+        self.assertEqual(names(root, "ValidatingAdmissionPolicy"), expected)
+        self.assertEqual(names(root, "ValidatingAdmissionPolicyBinding"), expected)
+        for policy in select(root, "ValidatingAdmissionPolicy"):
+            kind, domain = policy["metadata"]["name"].split(".")[:2]
+            text = str(policy["spec"])
+            # Another domain's Applications must never satisfy this domain's rule.
+            self.assertIn(f'"{domain}-" +', text)
+            self.assertNotIn(
+                {"orders": "payments", "payments": "orders"}[domain], text
             )
-            self.assertIn("envFrom", str(spec["validations"]))
-            self.assertIn("valueFrom", str(spec["validations"]))
-        self.assertNotIn("processing", str(policies["services.orders"]))
-        self.assertNotIn("hello-world", str(policies["services.payments"]))
-        self.assertIn("cronjob-controller", str(policies["jobs.orders"]))
+            if kind != "services":
+                self.assertIn("envFrom", text)
+                self.assertIn("valueFrom", text)
+            self.assertEqual("cronjob-controller" in text, kind == "jobs")
 
     def test_reused_workload_and_repository_ids_are_denied(self):
-        for r in (
-            registration("other", "worker", RELEASE["repositoryId"]),
+        def domains(*services):
+            return dict(BASE, approvedDomains=[bound_domain(DOMAIN, services)])
+
+        render(domains(SERVICE, registration("other", "worker", 22)))
+        for reused in (
+            registration("other", "worker", SERVICE["repositoryId"]),
             registration("hello-world", "worker", 22),
-            registration("default", "http", 23),
-            registration("orders", "http", 24),
-            registration("invalid", "vm", 25),
-            dict(registration("worker", "worker", 26), image=IMAGE),
         ):
-            with self.subTest(release=r):
-                render(dict(BASE, releases=[RELEASE, r]), invalid=True)
+            with self.subTest(binding=reused):
+                message = render(domains(SERVICE, reused), invalid=True)
+                self.assertIn("conflicting workload binding", message)
 
 
 class Fleet(unittest.TestCase):
@@ -251,12 +356,8 @@ class Fleet(unittest.TestCase):
             "secretsRevision": revision,
         }
         apps = select(render(dict(BASE, controllers=controllers)), "Application")
-        self.assertEqual(len(apps), 3)
-        platform = {
-            a["spec"]["source"]["path"]: a["spec"]
-            for a in apps
-            if a["spec"]["project"] == "default"
-        }
+        self.assertEqual({a["spec"]["project"] for a in apps}, {"default"})
+        platform = {a["spec"]["source"]["path"]: a["spec"] for a in apps}
         self.assertEqual(
             set(platform), {"fleet/observability", "fleet/secrets/bootstrap"}
         )
@@ -278,32 +379,48 @@ class Fleet(unittest.TestCase):
             {"enabled": True, "allowHelloWorld": False, "export": {}},
         )
         render(dict(BASE, controllerRevision="main"), invalid=True)
-        render(
+        message = render(
             dict(
-                BASE, approvedDomains=[dict(DOMAIN, name="observability")], releases=[]
+                BASE, approvedDomains=[bound_domain(dict(DOMAIN, name="observability"), [])]
             ),
             invalid=True,
         )
+        self.assertIn("reserved namespace observability", message)
 
     def test_empty_root(self):
-        # Explicitly empty release selection also works after activation in Git.
-        self.assertEqual(render({"releases": []}), [])
+        self.assertEqual(render({}), [])
+        # Placement comes from management. A default here would reach every fork.
+        defaults = yaml.safe_load((CHART / "values.yaml").read_text())
+        self.assertEqual(
+            defaults.keys(),
+            {
+                "environment",
+                "platformProjectId",
+                "approvedDomains",
+                "controllerRevision",
+                "workloadRegistry",
+                "serviceRevision",
+            },
+        )
+        self.assertEqual(defaults["platformProjectId"], "")
+        self.assertEqual(defaults["approvedDomains"], [])
 
     def test_ready_domain_no_grant_or_workload_by_default(self):
-        objects = render(dict(BASE, releases=[]))
-        self.assertEqual(len(objects), 8)
-        for kind in (
-            "Role",
-            "RoleBinding",
-            "Application",
-            "ServiceAccount",
-            "AppProject",
-        ):
-            self.assertFalse(select(objects, kind))
-        policies = select(objects, "ValidatingAdmissionPolicy")
-        self.assertEqual(len(policies), 2)
-        for policy in policies:
-            self.assertEqual(policy["spec"]["validations"][0]["expression"], "false")
+        objects = render(BASE)
+        self.assertEqual(
+            Counter(obj["kind"] for obj in objects),
+            {
+                "Namespace": 1,
+                "ResourceQuota": 1,
+                "NetworkPolicy": 2,
+                "ValidatingAdmissionPolicy": 4,
+                "ValidatingAdmissionPolicyBinding": 4,
+                "AppProject": 1,
+                "ApplicationSet": 1,
+            },
+        )
+        # No pod starts without a ServiceAccount, and only a service's file makes one.
+        self.assertEqual(names(objects, "AppProject"), {"services"})
         (namespace,) = select(objects, "Namespace")
         self.assertEqual(
             namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"],
@@ -328,7 +445,7 @@ class Fleet(unittest.TestCase):
                 BASE,
                 approvedDomains=[
                     bound_domain(
-                        dict(DOMAIN, groupEmail="orders@example.invalid"), [RELEASE]
+                        dict(DOMAIN, groupEmail="orders@example.invalid"), [SERVICE]
                     ),
                     bound_domain(
                         dict(
@@ -352,30 +469,29 @@ class Fleet(unittest.TestCase):
                     {"*", "secrets", "pods/exec", "pods/portforward"}
                 )
             )
-        self.assertEqual(len(select(objects, "Application")), 1)
         self.assertEqual(len(select(objects, "Namespace")), 2)
-        self.assertEqual(len(select(objects, "ValidatingAdmissionPolicyBinding")), 4)
+        self.assertEqual(
+            names(objects, "ValidatingAdmissionPolicyBinding"),
+            policy_names("orders", "customers"),
+        )
 
-    def test_release_identity_and_admission(self):
-        objects = render(BASE)
-        (account,) = select(objects, "ServiceAccount")
+    def test_service_identity_and_admission(self):
+        root = render(BASE)
+        (account,) = select(render_services(root, SERVICE), "ServiceAccount")
         self.assertEqual(account["metadata"]["namespace"], "orders")
         self.assertEqual(account["metadata"]["name"], "hello-world")
         self.assertFalse(account["automountServiceAccountToken"])
-        attrs = account["metadata"]["annotations"]
-        self.assertEqual(
-            attrs["platform.thecloudgeek.io/domain-project"], DOMAIN["projectId"]
+        self.assertNotIn(
+            "iam.gke.io/gcp-service-account", account["metadata"]["annotations"]
         )
-        self.assertEqual(
-            attrs["platform.thecloudgeek.io/workload-pool"], f"{PLATFORM}.svc.id.goog"
-        )
-        self.assertNotIn("iam.gke.io/gcp-service-account", attrs)
         policies = {
             p["metadata"]["name"]: p["spec"]
-            for p in select(objects, "ValidatingAdmissionPolicy")
+            for p in select(root, "ValidatingAdmissionPolicy")
         }
-        self.assertEqual(len(policies), 2)
-        for binding in select(objects, "ValidatingAdmissionPolicyBinding"):
+        bindings = select(root, "ValidatingAdmissionPolicyBinding")
+        self.assertEqual(policies.keys(), policy_names("orders"))
+        self.assertEqual({b["spec"]["policyName"] for b in bindings}, policies.keys())
+        for binding in bindings:
             spec = binding["spec"]
             self.assertEqual(spec["validationActions"], ["Deny"])
             self.assertEqual(
@@ -384,29 +500,27 @@ class Fleet(unittest.TestCase):
             )
             policy = policies[spec["policyName"]]
             self.assertEqual(policy["failurePolicy"], "Fail")
-            if spec["policyName"].startswith("deployments."):
-                self.assertEqual(
-                    json.loads(policy["variables"][1]["expression"]),
-                    {"hello-world": IMAGE},
-                )
-                self.assertIn(
-                    "serviceAccountName", policy["validations"][0]["expression"]
-                )
+            if not spec["policyName"].startswith("services."):
+                (registry,) = [
+                    v["expression"]
+                    for v in policy["variables"]
+                    if v["name"] == "registry"
+                ]
+                self.assertEqual(json.loads(registry), REGISTRY)
+                self.assertIn("serviceAccountName", str(policy))
 
-    def test_pinned_argo_destination(self):
-        objects = render(BASE)
-        (project,) = select(objects, "AppProject")
-        (app,) = select(objects, "Application")
+    def test_argo_destination(self):
+        docs = render_services(render(BASE), SERVICE)
+        (project,) = select(docs, "AppProject")
+        (app,) = select(docs, "Application")
         spec = app["spec"]
+        github = f"https://github.com/{OWNER}/"
+        self.assertEqual(spec["source"]["repoURL"], github + "hello-world")
+        # The second entry only makes Argo CD report a missing chart version clearly.
         self.assertEqual(
-            spec["source"],
-            {
-                "path": "k8s/dev",
-                "repoURL": f"https://github.com/{OWNER}/hello-world",
-                "targetRevision": RELEASE["revision"],
-            },
+            project["spec"]["sourceRepos"],
+            [github + "hello-world", github + "platform-blueprints/releases/download/*"],
         )
-        self.assertEqual(project["spec"]["sourceRepos"], [spec["source"]["repoURL"]])
         self.assertEqual(project["spec"]["destinations"], [spec["destination"]])
         self.assertEqual(spec["project"], project["metadata"]["name"])
         self.assertEqual(
@@ -420,71 +534,35 @@ class Fleet(unittest.TestCase):
             {x["kind"] for x in project["spec"]["namespaceResourceWhitelist"]},
             {"Service", "Deployment"},
         )
-        self.assertNotIn("automated", spec["syncPolicy"])
-
-    def test_follow_main(self):
-        tracked = dict(RELEASE, revision="main", image=IMAGE.split("@")[0])
-        for env, overlay in (
-            ("development", "dev"),
-            ("staging", "staging"),
-            ("production", "prod"),
-        ):
-            with self.subTest(environment=env):
-                path = CHART / f"values-{env}.yaml" if env != "development" else None
-                docs = render(
-                    dict(placement(env), releases=[dict(tracked, environment=env)]),
-                    value_file=path,
-                )
-                (app,) = select(docs, "Application")
-                self.assertEqual(app["spec"]["source"]["targetRevision"], "main")
-                self.assertEqual(app["spec"]["source"]["path"], "k8s/" + overlay)
-                self.assertEqual(
-                    app["spec"]["syncPolicy"]["automated"], {"selfHeal": True}
-                )
-        # A tag with a pinned revision, a digest with main and repeated Jobs are refused.
-        for bad in (
-            dict(RELEASE, image=tracked["image"]),
-            dict(tracked, image=IMAGE),
-            dict(tracked, image=tracked["image"] + ":latest"),
-            dict(tracked, revision="feature"),
-            dict(tracked, profile="job"),
-            dict(tracked, profile="cronjob"),
-        ):
-            with self.subTest(release=bad):
-                render(
-                    dict(BASE, approvedDomains=[bound_domain(DOMAIN, [bad])], releases=[bad]),
-                    invalid=True,
-                )
-
-    def test_linked_workload_service_account(self):
-        email = "hello-world@example-dev-orders.iam.gserviceaccount.com"
-        objects = render(
-            dict(BASE, releases=[dict(RELEASE, serviceAccountEmail=email)])
-        )
-        (account,) = select(objects, "ServiceAccount")
-        self.assertEqual(
-            account["metadata"]["annotations"]["iam.gke.io/gcp-service-account"], email
-        )
 
     def test_reject_unsafe_targets(self):
-        for values in [
-            dict(BASE, environment="production"),
-            dict(BASE, platformProjectId=""),
-            dict(BASE, approvedDomains=[]),
-            dict(BASE, projectId=PLATFORM),
-            dict(BASE, approvedDomains=[DOMAIN, DOMAIN]),
-            dict(BASE, approvedDomains=[DOMAIN, dict(DOMAIN, name="another")]),
-            dict(
-                BASE,
-                approvedDomains=[
-                    DOMAIN,
-                    dict(DOMAIN, projectId="example-dev-duplicate"),
-                ],
-            ),
-            dict(BASE, releases=[RELEASE, RELEASE]),
+        def domains(*entries):
+            return [bound_domain(entry, []) for entry in entries]
+
+        render(dict(BASE, approvedDomains=domains(DOMAIN)))
+        for override in [
+            {"environment": "production"},
+            {"platformProjectId": ""},
+            {"gitOwner": ""},
+            {"projectId": PLATFORM},
+            # The lists that platform-apps replaced. A leftover one must not be ignored.
+            {"releases": []},
+            {"approvedDomains": domains(DOMAIN, DOMAIN)},
+            {"approvedDomains": domains(DOMAIN, dict(DOMAIN, name="another"))},
+            {
+                "approvedDomains": domains(
+                    DOMAIN, dict(DOMAIN, projectId="example-dev-duplicate")
+                )
+            },
+            {"workloadRegistry": ""},
+            {"workloadRegistry": "registry.invalid/workloads"},
+            {"workloadRegistry": REGISTRY + "/"},
+            {"workloadRegistry": REGISTRY + "/hello-world"},
+            {"serviceRevision": "main"},
+            {"serviceRevision": "0" * 40},
         ]:
-            with self.subTest(values=values):
-                render(values, invalid=True)
+            with self.subTest(override=override):
+                render(BASE | override, invalid=True)
         for override in [
             {"name": "argocd"},
             {"name": "default"},
@@ -503,35 +581,9 @@ class Fleet(unittest.TestCase):
         ]:
             with self.subTest(override=override):
                 render(
-                    dict(
-                        BASE,
-                        approvedDomains=[bound_domain(DOMAIN, []) | override],
-                        releases=[],
-                    ),
+                    dict(BASE, approvedDomains=domains(DOMAIN | override)),
                     invalid=True,
                 )
-        for override in [
-            {"domain": "payments"},
-            {"name": "other"},
-            {"approved": False},
-            {"image": "unapproved@sha256:" + "1" * 64},
-            {"repositoryId": 1},
-            {"repositoryId": "0"},
-            {"revision": "main"},
-            {"image": "hello:latest"},
-            {
-                "serviceAccountEmail": "hello-world@other-project.iam.gserviceaccount.com"
-            },
-            {"source": {"repoURL": "https://example.invalid"}},
-            {"replicas": 100},
-        ]:
-            with self.subTest(override=override):
-                render(dict(BASE, releases=[RELEASE | override]), invalid=True)
-        for key in ("revision", "approved", "repositoryId", "image"):
-            with self.subTest(key=key):
-                partial = RELEASE.copy()
-                del partial[key]
-                render(dict(BASE, releases=[partial]), invalid=True)
 
 
 if __name__ == "__main__":

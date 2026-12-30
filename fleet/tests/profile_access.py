@@ -16,8 +16,17 @@ from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
 
-from check import OWNER, bound_domain, registration, render, select
+from check import (
+    OWNER,
+    REGISTRY,
+    bound_domain,
+    registration,
+    render,
+    render_services,
+    select,
+)
 from domain_access import invoke, require
+from release import marked
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "containers"))
 from test_review import fixture
@@ -37,7 +46,7 @@ PATHS = {
 def bundle():
     name = "profile-" + secrets.token_hex(7)
     marker = secrets.token_hex(12)
-    releases = [
+    services = [
         registration("smoke-" + profile, profile, index, name)
         for index, profile in enumerate(PROFILES, 1)
     ]
@@ -47,17 +56,17 @@ def bundle():
             "controllerRevision": "",
             "gitOwner": OWNER,
             "platformProjectId": "qa-dev-platform",
-            "releases": releases,
-            "approvedDomains": [bound_domain({"name": name, "projectId": "qa-dev-" + name, "ready": True}, releases)],
+            "workloadRegistry": REGISTRY,
+            "approvedDomains": [bound_domain({"name": name, "projectId": "qa-dev-" + name, "ready": True}, services)],
         }
     )
     (ns,) = select(docs, "Namespace")
     require(ns["metadata"]["name"] == name, "Unexpected test namespace")
     ns["metadata"]["labels"][MARK] = marker
-    accounts = select(docs, "ServiceAccount")
+    accounts = select(render_services(docs, *services), "ServiceAccount")
     require(
         len(accounts) == 3
-        and {a["metadata"]["name"] for a in accounts} == {r["name"] for r in releases},
+        and {a["metadata"]["name"] for a in accounts} == {s["name"] for s in services},
         "Unexpected service accounts",
     )
     for account in accounts:
@@ -68,9 +77,9 @@ def bundle():
             "Unsafe test identity",
         )
     checks = []
-    for release in releases:
-        profile = release["profile"]
-        (workload,), _ = fixture(profile, release["name"], name, release["image"])
+    for service in services:
+        profile = service["profile"]
+        (workload,), _ = fixture(profile, service["name"], name, service["image"])
         resource = PROFILES[profile].lower() + "s"
         policy_name = f"{resource}.{name}.platform.thecloudgeek.io"
         policy, binding = [
@@ -98,7 +107,8 @@ def bundle():
                 "expression": f'request.namespace == "{name}" && request.operation == "CREATE" && has(request.dryRun) && request.dryRun',
             }
         ]
-        checks.append((policy, binding, workload))
+        # Argo CD would add this mark, and the rules refuse an object without it.
+        checks.append((policy, binding, marked(workload)))
     return ns, accounts, checks
 
 
@@ -179,6 +189,12 @@ def install(context, stack, obj):
             time.sleep(1)
 
 
+def message(policy, part):
+    """The refusal text of the one rule whose expression contains this part."""
+    (rule,) = [v for v in policy["spec"]["validations"] if part in v["expression"]]
+    return rule["message"]
+
+
 def denial(context, policy, workload, change, message):
     altered = deepcopy(workload)
     spec = altered["spec"]
@@ -235,20 +251,19 @@ def verify(context, project, exercise):
             if exercise:
                 install(context, stack, policy)
                 install(context, stack, binding)
-                validations = policy["spec"]["validations"]
                 denial(
                     context,
                     policy,
                     workload,
                     {"image": "registry.invalid/rejected:probe"},
-                    validations[0 if workload["kind"] == "Deployment" else 1]["message"],
+                    message(policy, "variables.registry"),
                 )
                 denial(
                     context,
                     policy,
                     workload,
                     {"envFrom": [{"secretRef": {"name": "forbidden"}}]},
-                    validations[-1]["message"],
+                    message(policy, "envFrom"),
                 )
             else:
                 create(context, policy)

@@ -6,33 +6,33 @@ from pathlib import Path
 
 from check import (
     BASE,
-    CHART,
-    DOMAIN,
-    IMAGE,
-    RELEASE,
-    bound_domain,
+    DIGEST,
+    ENVIRONMENTS,
+    REGISTRY,
+    SERVICE,
+    TAG,
     placement,
     registration,
     render,
+    render_services,
     select,
+    values_file,
 )
-from release import check_resources, permitted
+from release import check_resources, marked, permitted
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "containers"))
 from test_review import fixture
 
 
 class Admission(unittest.TestCase):
-    def test_promotion_has_the_same_digest_and_no_secret_inputs(self):
-        for env in ("development", "staging"):
+    def test_promotion_has_the_same_image_and_no_secret_inputs(self):
+        for env in ENVIRONMENTS:
             with self.subTest(env=env):
-                child = placement(env)
-                path = CHART / "values-staging.yaml" if env == "staging" else None
-                rendered = render(
-                    dict(child, releases=[dict(RELEASE, environment=env)]),
-                    value_file=path,
+                rendered = render(placement(env), value_file=values_file(env))
+                rendered += render_services(rendered, SERVICE)
+                objects, pod = fixture(
+                    "http", "hello-world", "orders", SERVICE["image"]
                 )
-                objects, pod = fixture("http", "hello-world", "orders", IMAGE)
                 if env == "development":
                     pod["containers"][0]["env"] = [
                         {"name": "PF_TELEMETRY", "value": "enabled"}
@@ -40,29 +40,24 @@ class Admission(unittest.TestCase):
                 check_resources(rendered, objects)
 
     def test_release_tag_admission(self):
-        repo = IMAGE.split("@")[0]
-        release = dict(RELEASE, revision="main", image=repo)
-        docs = render(dict(BASE, releases=[release]))
+        repo = REGISTRY + "/hello-world"
         policy = next(
             d["spec"]
-            for d in select(docs, "ValidatingAdmissionPolicy")
+            for d in select(render(BASE), "ValidatingAdmissionPolicy")
             if d["metadata"]["name"].startswith("deployments.")
         )
-        tag = ":a1b2c3d4e5f6-20260101T090000Z"
         for image, allowed in (
-            (repo + tag, True),
+            (repo + TAG, True),
             (repo + ":latest", False),
             (repo, False),
-            (repo + "-other" + tag, False),
-            (repo + ":x/evil" + tag, False),
-            ("registry.invalid/hello-world" + tag, False),
-            (IMAGE, False),
+            (repo + "-other" + TAG, False),
+            (repo + ":x/evil" + TAG, False),
+            ("registry.invalid/hello-world" + TAG, False),
+            (repo + DIGEST, False),
         ):
             with self.subTest(image=image):
-                objects, pod = fixture("http", "hello-world", "orders", IMAGE)
-                pod["containers"][0]["image"] = image
-                deployment = next(o for o in objects if o["kind"] == "Deployment")
-                self.assertEqual(permitted(policy, deployment), allowed)
+                (deployment, _), _ = fixture("http", "hello-world", "orders", image)
+                self.assertEqual(permitted(policy, marked(deployment)), allowed)
 
     def test_batch_and_worker_admission(self):
         entries = [
@@ -70,32 +65,26 @@ class Admission(unittest.TestCase):
             registration("reconcile", "job", 201),
             registration("report", "cronjob", 202),
         ]
-        docs = render(
-            dict(
-                BASE,
-                releases=[RELEASE, *entries],
-                approvedDomains=[bound_domain(DOMAIN, [RELEASE, *entries])],
-            )
-        )
         policies = {
             d["metadata"]["name"].split(".")[0]: d["spec"]
-            for d in select(docs, "ValidatingAdmissionPolicy")
+            for d in select(render(BASE), "ValidatingAdmissionPolicy")
         }
         for entry in entries:
             profile, name, image = entry["profile"], entry["name"], entry["image"]
             with self.subTest(profile=profile):
                 (obj,), pod = fixture(profile, name, "orders", image)
                 policy = policies[obj["kind"].lower() + "s"]
-                self.assertTrue(permitted(policy, obj))
+                self.assertTrue(permitted(policy, marked(obj)))
                 pod["containers"][0]["envFrom"] = [{"secretRef": {"name": "other"}}]
-                self.assertFalse(permitted(policy, obj))
+                self.assertFalse(permitted(policy, marked(obj)))
                 del pod["containers"][0]["envFrom"]
-                pod["containers"][0]["image"] = IMAGE
-                self.assertFalse(permitted(policy, obj))
+                pod["containers"][0]["image"] = image.replace(name, "hello-world")
+                self.assertFalse(permitted(policy, marked(obj)))
                 pod["containers"][0]["image"] = image
                 if profile != "cronjob":
                     continue
                 # A scheduled Job needs both the CronJob owner and its controller.
+                # Kubernetes makes it, so it has no mark from Argo CD.
                 owner = {
                     "apiVersion": "batch/v1",
                     "kind": "CronJob",

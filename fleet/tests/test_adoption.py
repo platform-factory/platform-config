@@ -1,160 +1,138 @@
 """Exercise adopter-owned sources with two teams and no authenticated services."""
 
-import tempfile
 import unittest
 from copy import deepcopy
-from pathlib import Path
 
-import yaml
-from check import CHART, OWNER, bound_domain, registration, render, select
-from selected import verify_selection
+from check import (
+    ENVIRONMENTS,
+    OWNER,
+    bound_domain,
+    names,
+    registration,
+    render,
+    render_services,
+    select,
+    values_file,
+)
 
 
-def trial(environment, suffix):
-    teams = (
-        ("booking", "booking-api", "http", 801),
-        ("messaging", "confirmation-worker", "worker", 802),
-    )
-    domains = []
-    releases = []
-    for team, workload, profile, number in teams:
-        release = registration(workload, profile, number, team)
-        release["environment"] = environment
-        release["image"] = release["image"].replace(
-            "example-dev-platform/workloads", f"example-registry/pf-approved-{suffix}"
-        )
-        releases.append(release)
-        domain = {"name": team, "projectId": f"example-{suffix}-{team}", "ready": True}
-        domains.append(bound_domain(domain, [release]))
+def trial(environment):
+    suffix = ENVIRONMENTS[environment]
+    services = [
+        registration("booking-api", "http", 801, "booking"),
+        registration("confirmation-worker", "worker", 802, "messaging"),
+    ]
     return {
         "environment": environment,
         "gitOwner": OWNER,
         "platformProjectId": f"example-{suffix}-platform",
-        "approvedDomains": domains,
-    }, releases
+        "approvedDomains": [
+            bound_domain(
+                {
+                    "name": s["domain"],
+                    "projectId": f"example-{suffix}-{s['domain']}",
+                    "ready": True,
+                },
+                services,
+            )
+            for s in services
+        ],
+        "workloadRegistry": f"us-east1-docker.pkg.dev/example-registry/pf-approved-{suffix}",
+    }, services
 
 
 class Adoption(unittest.TestCase):
-    def test_manual_placement_and_empty_defaults(self):
-        for env, overlay in (
-            ("development", "dev"),
-            ("staging", "staging"),
-            ("production", "prod"),
-        ):
+    def test_every_source_and_image_belongs_to_the_adopter(self):
+        for env, overlay in ENVIRONMENTS.items():
             with self.subTest(environment=env):
-                handoff, releases = trial(env, overlay)
-                path = None if env == "development" else CHART / f"values-{env}.yaml"
-                initial = render(dict(handoff, releases=[]), value_file=path)
+                handoff, services = trial(env)
+                path = values_file(env)
+                initial = render(handoff, value_file=path)
                 self.assertEqual(select(initial, "Application"), [])
-                self.assertEqual(
-                    {ns["metadata"]["name"] for ns in select(initial, "Namespace")},
-                    {"booking", "messaging"},
-                )
+                self.assertEqual(names(initial, "Namespace"), {"booking", "messaging"})
                 controllers = {
                     "environment": env,
                     "observabilityRevision": "a" * 40,
                     "secretsRevision": "b" * 40,
                 }
-                docs = render(
-                    dict(handoff, releases=releases, controllers=controllers),
-                    value_file=path,
-                )
+                docs = render(dict(handoff, controllers=controllers), value_file=path)
+                docs += render_services(docs, *services)
                 apps = {
-                    obj["metadata"]["name"]: obj["spec"]
-                    for obj in select(docs, "Application")
+                    obj["metadata"]["name"]: obj for obj in select(docs, "Application")
                 }
                 self.assertEqual(len(apps), 4)
+                github = f"https://github.com/{OWNER}/"
                 for app in apps.values():
-                    self.assertNotIn("automated", app["syncPolicy"])
                     self.assertTrue(
-                        app["source"]["repoURL"].startswith(
-                            f"https://github.com/{OWNER}/"
-                        )
+                        app["spec"]["source"]["repoURL"].startswith(github)
                     )
-                for release in releases:
-                    name, team = release["name"], release["domain"]
+                for project in select(docs, "AppProject"):
+                    for source in project["spec"]["sourceRepos"]:
+                        self.assertTrue(source.startswith(github), source)
+                # The files that name the services come from the adopter as well.
+                (listing,) = select(docs, "ApplicationSet")
+                (generator,) = listing["spec"]["generators"]
+                sources = [generator["git"], *listing["spec"]["template"]["spec"]["sources"]]
+                self.assertEqual(
+                    {s["repoURL"] for s in sources},
+                    {github + "platform-apps.git", github + "platform-config.git"},
+                )
+                for service in services:
+                    name, team = service["name"], service["domain"]
                     app = apps[f"{team}-{name}"]
-                    self.assertEqual(app["destination"]["namespace"], team)
+                    self.assertEqual(app["spec"]["destination"]["namespace"], team)
                     self.assertEqual(
-                        app["source"],
+                        app["spec"]["source"],
                         {
-                            "repoURL": f"https://github.com/{OWNER}/{name}",
+                            "repoURL": github + name,
                             "path": f"k8s/{overlay}",
-                            "targetRevision": release["revision"],
+                            "targetRevision": "main",
                         },
                     )
-                for component in ("secrets", "observability"):
-                    src = apps[f"{overlay}-{component}-bootstrap"]["source"]
                     self.assertEqual(
-                        src["repoURL"],
-                        f"https://github.com/{OWNER}/platform-config.git",
+                        app["metadata"]["annotations"]["platform.thecloudgeek.io/image"],
+                        f"{handoff['workloadRegistry']}/{name}",
+                    )
+                for component in ("secrets", "observability"):
+                    spec = apps[f"{overlay}-{component}-bootstrap"]["spec"]
+                    self.assertNotIn("automated", spec["syncPolicy"])
+                    self.assertEqual(
+                        spec["source"]["repoURL"], github + "platform-config.git"
                     )
                     self.assertEqual(
-                        src["targetRevision"], controllers[component + "Revision"]
+                        spec["source"]["targetRevision"],
+                        controllers[component + "Revision"],
                     )
 
     def test_incompatible_or_missing_handoff(self):
-        handoff, releases = trial("development", "dev")
-        for owner in (
-            None,
-            "",
-            "Platform-Factory",
-            "old-org",
-            "host/repo",
-            "bad.org",
-        ):
-            with self.subTest(owner=owner):
-                inputs = dict(handoff, releases=releases, gitOwner=owner)
-                if owner is None:
-                    del inputs["gitOwner"]
-                render(inputs, invalid=True)
-        for key, value in (
-            ("repository", "platform-factory/booking-api"),
-            ("repositoryId", "802"),
-            ("profile", "worker"),
-            ("registryRevision", "f" * 40),
-        ):
-            inputs = deepcopy(handoff)
-            inputs["approvedDomains"][0]["bindings"][0][key] = value
-            render(dict(inputs, releases=releases), invalid=True)
-        for key in ("bindings", "ownerGroup"):
-            inputs = deepcopy(handoff)
-            del inputs["approvedDomains"][0][key]
-            render(dict(inputs, releases=releases), invalid=True)
-        render(
-            dict(handoff, releases=[dict(releases[0], domain="messaging")]),
-            invalid=True,
-        )
-        render(
-            dict(handoff, releases=releases, controllerRevision="a" * 40), invalid=True
-        )
-        render(dict(handoff, releases=releases, autoSync=True), invalid=True)
+        handoff, _ = trial("development")
+        render(handoff)
 
-    def test_selection_checks_each_environment(self):
-        with tempfile.TemporaryDirectory() as root:
-            for env, slug in (
-                ("development", "dev"),
-                ("staging", "staging"),
-                ("production", "prod"),
-            ):
-                handoff, releases = trial(env, slug)
-                path = Path(root) / "selection.yaml"
-                proposed = {"releaseEnvironment": env, "releases": releases}
-                path.write_text(yaml.safe_dump(proposed))
-                self.assertEqual(verify_selection(env, path, handoff, OWNER), 2)
-                for data, owner in (
-                    (None, OWNER),
-                    (handoff, "other"),
-                    (dict(handoff, environment="other"), OWNER),
-                ):
-                    with self.assertRaises(ValueError):
-                        verify_selection(env, path, data, owner)
-                path.write_text(yaml.safe_dump(dict(proposed, gitOwner=OWNER)))
-                with self.assertRaises(ValueError):
-                    verify_selection(env, path, handoff, OWNER)
-                path.write_text(
-                    yaml.safe_dump(
-                        dict(proposed, releases=[dict(releases[1], revision="0" * 40)])
-                    )
-                )
-                render(handoff, value_file=path, invalid=True)
+        def refused(inputs, reason):
+            self.assertIn(reason, render(inputs, invalid=True))
+
+        for owner in ("", "Platform-Factory", "host/repo", "bad.org"):
+            with self.subTest(owner=owner):
+                refused(dict(handoff, gitOwner=owner), "/gitOwner")
+        refused(
+            {k: v for k, v in handoff.items() if k != "gitOwner"},
+            "management must supply the adopter gitOwner",
+        )
+        # A valid owner that is not the one the registrations name.
+        refused(dict(handoff, gitOwner="old-org"), "conflicting workload binding")
+        for key, value, reason in (
+            ("repository", "platform-factory/booking-api", "conflicting workload"),
+            ("repositoryId", "802", "conflicting workload binding"),
+            ("registryRevision", "f" * 40, "mixed registry revisions"),
+        ):
+            with self.subTest(key=key):
+                inputs = deepcopy(handoff)
+                inputs["approvedDomains"][0]["bindings"][0][key] = value
+                refused(inputs, reason)
+        for key in ("bindings", "ownerGroup"):
+            with self.subTest(missing=key):
+                inputs = deepcopy(handoff)
+                del inputs["approvedDomains"][0][key]
+                refused(inputs, f"missing property '{key}'")
+        refused(dict(handoff, controllerRevision="a" * 40), "/controllerRevision")
+        refused(dict(handoff, autoSync=True), "additional properties 'autoSync'")

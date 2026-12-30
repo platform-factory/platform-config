@@ -20,6 +20,8 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          # The last step compares a commit with main, so it needs the history.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install Helm 3.19.4, the version Argo CD v3.4.6 bundles
@@ -37,6 +39,7 @@ jobs:
       - name: Verify downstream workload isolation and placement
         run: |
           HELM=helm python3 fleet/tests/check.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_services.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p 'test_*access.py'
 
@@ -58,7 +61,22 @@ jobs:
           python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py
           python3 -B -m unittest discover -s fleet/tests -p test_readiness.py
 
-      - name: Compare selections with approved placement
-        env:
-          PF_FLEET_HANDOFFS: ${{ vars.PF_FLEET_HANDOFFS }}
-        run: python3 -B fleet/tests/selected.py
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: ${{ github.repository_owner }}/platform-apps
+          ref: main
+          path: platform-apps
+          persist-credentials: false
+
+      - name: Render every real service with the proposed and the pinned chart
+        run: |
+          revision=$(python3 -c 'import yaml; print(yaml.safe_load(open("fleet/dev/values.yaml"))["serviceRevision"])')
+          # GitHub also serves a fork's commit under this repository's address, so
+          # "the commit exists" does not prove that anyone reviewed it.
+          git merge-base --is-ancestor "$revision" origin/main || {
+            echo "::error::serviceRevision $revision is not on main. Merge the chart change first."
+            exit 1
+          }
+          mkdir "$RUNNER_TEMP/pinned"
+          git archive "$revision" fleet/service | tar -x -C "$RUNNER_TEMP/pinned"
+          HELM=helm python3 -B fleet/tests/real_services.py platform-apps fleet/service "$RUNNER_TEMP/pinned/fleet/service"

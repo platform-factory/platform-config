@@ -1,0 +1,98 @@
+{{- /*
+Every service this cluster runs. Each file <domain>/<name>.yaml on the main
+branch of platform-apps becomes one Application that renders fleet/service.
+A merge there is live here in a few minutes. Only the approved domains' folders
+are read. The chart itself stays at the reviewed commit in serviceRevision.
+*/ -}}
+{{- if .Values.approvedDomains }}
+{{- $github := printf "https://github.com/%s" .Values.gitOwner }}
+---
+# Powerful: it can create Applications. Only the chart at the pinned commit
+# renders into it, and a platform-apps file reaches that chart as plain values.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: services
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - {{ $github }}/platform-apps.git
+    - {{ $github }}/platform-config.git
+  destinations:
+    - namespace: argocd
+      server: https://kubernetes.default.svc
+    {{- range .Values.approvedDomains }}
+    - namespace: {{ .name | quote }}
+      server: https://kubernetes.default.svc
+    {{- end }}
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ServiceAccount}
+    - {group: argoproj.io, kind: AppProject}
+    - {group: argoproj.io, kind: Application}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  # Losing a file, or every file, never stops a running service.
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  generators:
+    - git:
+        repoURL: {{ $github }}/platform-apps.git
+        revision: main
+        files:
+          {{- range .Values.approvedDomains }}
+          - path: {{ printf "%s/*.yaml" .name | quote }}
+          {{- end }}
+  # Use only the file's path here, never its fields. Then a file with wrong
+  # contents breaks its own Application and no other.
+  template:
+    metadata:
+      # Two files that would share one Application name get one name here too.
+      # Argo CD then changes neither.
+      name: {{ `service-{{ index .path.segments 0 }}-{{ trimSuffix ".yaml" .path.filename }}` | squote }}
+    spec:
+      project: services
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: argocd
+      sources:
+        - repoURL: {{ $github }}/platform-config.git
+          targetRevision: {{ .Values.serviceRevision | quote }}
+          path: fleet/service
+          helm:
+            # Helm allows 53 characters, and this Application's name can be longer.
+            releaseName: service
+            valueFiles:
+              - {{ `$apps/{{ .path.path }}/{{ .path.filename }}` | squote }}
+            # These win over anything written in the file.
+            valuesObject:
+              platform:
+                domain: {{ `{{ .path.path }}` | squote }}
+                name: {{ `{{ trimSuffix ".yaml" .path.filename }}` | squote }}
+                environment: {{ .Values.environment }}
+                folder: {{ include "fleet.overlay" . }}
+                gitOwner: {{ .Values.gitOwner }}
+                projectId: {{ .Values.platformProjectId }}
+                registry: {{ .Values.workloadRegistry }}
+        - repoURL: {{ $github }}/platform-apps.git
+          targetRevision: main
+          ref: apps
+      syncPolicy:
+        # No prune: stopping a service is a person's step. No FailOnSharedResource
+        # either: it would refuse to take over the objects made by workload-root.
+        automated:
+          selfHeal: true
+{{- end }}

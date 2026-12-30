@@ -1,15 +1,2 @@
-# Registering a workload here lets its k8s/prod folder deploy. The service repository
-# decides who approves each production release.
 releaseEnvironment: production
 controllerRevision: ""
-# Hello World's own repository decides what runs. This entry only lets it deploy.
-# In a fork, set releases to [] until you register your own service.
-releases:
-  - environment: production
-    domain: orders
-    name: hello-world
-    profile: http
-    repositoryId: "1495124721"
-    revision: main
-    image: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads/hello-world
-    approved: true

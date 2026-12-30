@@ -1,6 +1,6 @@
 # Review a rendered workload locally
 
-Run a service through [review.py](review.py) before you propose a release. It checks the Kubernetes YAML that the cluster would receive and refuses anything the platform does not support. It needs Python 3.10+ and PyYAML. It reads standard input and makes no cluster, registry or Git calls. A pass grants no access and changes no cluster rule.
+Run a service through [review.py](review.py) before you merge a release. It checks the Kubernetes YAML that the cluster would receive and refuses anything the platform does not support. It needs Python 3.10+ and PyYAML. It reads standard input and makes no cluster, registry or Git calls. A pass grants no access and changes no cluster rule.
 
 Developers do not write that YAML. The workload chart in [platform-blueprints](https://github.com/platform-factory/platform-blueprints) builds it from two files in the service's repository, for example `k8s/dev/Chart.yaml` and `k8s/dev/values.yaml`. The first names the chart version. The second holds every setting for that environment.
 
@@ -20,10 +20,10 @@ The options say what you expect to run. **Never copy them from the YAML or the v
 
 | Option | Where to get it |
 |---|---|
-| `--kind`, `--namespace`, `--name` | The [reviewed registration](https://github.com/platform-factory/platform-domains): the service's type, its domain and its name. The name is also its Kubernetes service account. |
+| `--kind`, `--namespace`, `--name` | The service's reviewed file in [platform-apps](https://github.com/platform-factory/platform-apps): its folder is the domain, its file name is the name, and `profile` is the kind. The name is also its Kubernetes service account. |
 | `--image` | The workflow run that built, scanned and published the image. Give the full path with either a release tag, such as `:a1b2c3d4e5f6-20260101T090000Z`, or a digest, `@sha256:` and 64 characters. |
 
-A service that [follows main](../README.md#follow-main) needs a tag. A release [pinned to one image](../README.md#release-one-workload-at-a-pinned-digest) needs a digest. The cluster refuses the other form in each case, and this review does not know which one applies.
+An `http` or `worker` service [follows main](../README.md#follow-main) and needs a tag. A `job` or `cronjob` is [released at a digest](../README.md#release-one-workload-at-a-pinned-digest). The cluster refuses the other form in each case, but this review accepts both.
 
 The command returns a nonzero exit code when a check fails. With `tag: unpublished` the chart renders nothing, so there is nothing to review and the check fails. The review cannot tell whether an image exists, passed its scan or has approval.
 

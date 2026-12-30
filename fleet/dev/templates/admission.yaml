@@ -1,26 +1,9 @@
 {{- range .Values.approvedDomains }}
 {{- $domain := .name }}
-{{- $images := dict }}
 {{- $secrets := dict }}
 {{- range .bindings }}
   {{- if .secretNames }}
     {{- $_ := set $secrets .name .secretNames }}
-  {{- end }}
-{{- end }}
-{{- $http := dict }}
-{{- $jobs := dict }}
-{{- $schedules := dict }}
-{{- range $.Values.releases }}
-  {{- if eq .domain $domain }}
-    {{- $profile := default "http" .profile }}
-    {{- if eq $profile "cronjob" }}
-      {{- $_ := set $schedules .name .image }}
-    {{- else if eq $profile "job" }}
-      {{- $_ := set $jobs .name .image }}
-    {{- else }}
-      {{- $_ := set $images .name .image }}
-      {{- if eq $profile "http" }}{{ $_ := set $http .name .image }}{{ end }}
-    {{- end }}
   {{- end }}
 {{- end }}
 ---
@@ -38,30 +21,25 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["deployments"]
-  {{- if $images }}
   variables:
     - name: pod
       expression: object.spec.template.spec
-    - name: images
-      expression: {{ $images | toJson | quote }}
+    - name: registry
+      expression: {{ $.Values.workloadRegistry | toJson | quote }}
   validations:
+    # Only a service in platform-apps has a ServiceAccount, and pods need one to start.
     - expression: >-
-        object.metadata.name in variables.images &&
         variables.pod.serviceAccountName == object.metadata.name &&
         variables.pod.containers.size() == 1 &&
-        {{- include "fleet.approvedImage" "object.metadata.name" | nindent 8 }}
-      message: Request the registered workload identity and an approved image digest or release tag.
+        {{- include "fleet.taggedImage" "object.metadata.name" | nindent 8 }}
+      message: Request the registered workload identity and an approved image release tag.
     {{- include "fleet.credentials" $secrets | nindent 4 }}
-    {{- if gt (len $images) 1 }}
     - expression: >-
         object.spec.template.metadata.labels["app.kubernetes.io/name"] == object.metadata.name
       message: The pod identity label must match its workload.
-    {{- end }}
-  {{- else }}
-  validations:
-    - expression: "false"
-      message: This domain has no approved release.
-  {{- end }}
+    - expression: >-
+        {{- include "fleet.ownApplication" $domain | nindent 8 }}
+      message: Only this service's own Argo CD Application may create or change it.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -78,27 +56,21 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["services"]
   validations:
-    {{- if $http }}
     - expression: >-
-        object.metadata.name in {{ keys $http | sortAlpha | toJson }} &&
         object.spec.type == "ClusterIP" &&
         (!has(object.spec.externalIPs) || object.spec.externalIPs.size() == 0) &&
         !has(object.spec.externalName) &&
         has(object.spec.selector) &&
         object.spec.selector["app.kubernetes.io/name"] == object.metadata.name
       message: Only the approved workload's internal ClusterIP service is allowed.
-    {{- else }}
-    - expression: "false"
-      message: This domain has no approved service.
-    {{- end }}
-{{- $resources := list "services" "deployments" }}
-{{- if or $jobs $schedules }}
-  {{- $resources = concat $resources (list "jobs" "cronjobs") }}
-  {{- include "fleet.batch" (dict "domain" $domain "jobs" $jobs "schedules" $schedules "secrets" $secrets) | nindent 0 }}
-{{- end }}
-{{- if and $secrets (or $images $jobs $schedules) }}
+    - expression: >-
+        {{- include "fleet.ownApplication" $domain | nindent 8 }}
+      message: Only this service's own Argo CD Application may create or change it.
+{{- $resources := list "services" "deployments" "jobs" "cronjobs" }}
+{{- include "fleet.batch" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets) | nindent 0 }}
+{{- if $secrets }}
   {{- $resources = append $resources "pods" }}
-  {{- include "fleet.podCredentials" (dict "domain" $domain "images" (merge (dict) $images $jobs $schedules) "secrets" $secrets) | nindent 0 }}
+  {{- include "fleet.podCredentials" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets) | nindent 0 }}
 {{- end }}
 {{- range $resources }}
 ---

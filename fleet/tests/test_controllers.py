@@ -8,7 +8,15 @@ import unittest
 from pathlib import Path
 
 import yaml
-from check import CHART, RELEASE, placement, render, select
+from check import (
+    CHART,
+    SERVICE,
+    placement,
+    render,
+    render_services,
+    select,
+    values_file,
+)
 
 
 def pins(env):
@@ -20,17 +28,18 @@ def pins(env):
 
 
 def child(env, **values):
-    file = "values.yaml" if env == "development" else "values-staging.yaml"
     config = dict(
         placement(env),
         controllerRevision="",
         controllers=pins(env),
-        releases=[dict(RELEASE, environment=env)],
     )
     config.update(values)
     if config["controllers"] is None:
         del config["controllers"]
-    return select(render(config, value_file=CHART / file), "Application")
+    docs = render(config, value_file=values_file(env))
+    if config["approvedDomains"]:
+        docs += render_services(docs, SERVICE)
+    return select(docs, "Application")
 
 
 def downstream(env, domains):
@@ -46,7 +55,7 @@ def downstream(env, domains):
 class Controllers(unittest.TestCase):
     def test_empty_and_selected(self):
         for env in ("development", "staging"):
-            empty = child(env, approvedDomains=[], releases=[])
+            empty = child(env, approvedDomains=[])
             self.assertEqual(len(empty), 2)
             full = child(env)
             self.assertEqual(len(full), 3)
@@ -69,7 +78,9 @@ class Controllers(unittest.TestCase):
                         "controllers precede preserved overlay",
                         source["targetRevision"],
                     )
-            self.assertEqual(child(env, controllers=None, releases=[]), [])
+            # Without controller pins, only the service's own Application is left.
+            (service,) = child(env, controllers=None)
+            self.assertEqual(service["metadata"]["name"], "orders-hello-world")
 
     def test_independent_pins(self):
         initial = child("staging")

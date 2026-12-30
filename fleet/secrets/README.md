@@ -70,6 +70,8 @@ bash fleet/secrets/smoke.sh "$DEV_CONTEXT"
 
 ## Registered workloads
 
+**A new service gets no secrets yet.** Services are listed in [platform-apps](https://github.com/platform-factory/platform-apps), but secret delivery still reads the bindings that management sends with each domain. A service added only in platform-apps has none. The chart makes no secret rule unless a binding has `secretNames`.
+
 The enterprise path uses [the environment bootstrap](bootstrap/) independently
 of the legacy development installer. A protected child handoff can include
 `secretNames` only within a verified workload binding and with independent
@@ -85,7 +87,7 @@ including scheduled work. Apply admission rules before delivering secrets.
 Wait for the local controller and certificate, then use paired API dry runs
 for each relevant profile. Only allow a rollout after both the exact mounts
 and a refused sibling reference have been observed on the target under the
-expected policy. Confirm the registered service account and the approved image digest. No controller writes or tenant credentials are needed
+expected policy. Confirm the registered service account and the approved image. No controller writes or tenant credentials are needed
 for the following local Helm and CEL exercise.
 
 ```sh
