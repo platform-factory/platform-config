@@ -1,0 +1,23 @@
+# An operator adds this to a cluster once, by hand. It is not part of workload-root on
+# purpose: a bad platform version must not be able to change or remove its own checker.
+# Replace the revision with a reviewed commit on main. Sync it by hand, like workload-root.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-checker
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/platform-factory/platform-config.git
+    targetRevision: "0000000000000000000000000000000000000000"
+    path: fleet/checker
+    helm:
+      valuesObject:
+        # Start with false everywhere. Turn it on in production after a quiet trial.
+        restore: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-checker

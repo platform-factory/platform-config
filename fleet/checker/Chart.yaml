@@ -1,0 +1,5 @@
+apiVersion: v2
+name: platform-checker
+description: Tests the cluster's own rules and can put back the last platform version that passed.
+type: application
+version: 0.1.0

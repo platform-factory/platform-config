@@ -1,0 +1,6 @@
+{
+  "name": "platform_checker_passed",
+  "description": "Rounds in which every rule of the cluster answered correctly",
+  "filter": "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"platform-checker\" AND jsonPayload.result=\"passed\"",
+  "metricDescriptor": {"metricKind": "DELTA", "valueType": "INT64"}
+}

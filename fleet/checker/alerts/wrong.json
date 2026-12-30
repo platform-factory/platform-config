@@ -1,0 +1,21 @@
+{
+  "displayName": "Platform checker: a rule gave the wrong answer",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Failed or restored",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"platform-checker\" AND jsonPayload.result=(\"failed\" OR \"restoring\" OR \"restored\" OR \"restore-failed\")",
+        "labelExtractors": {
+          "result": "EXTRACT(jsonPayload.result)",
+          "version": "EXTRACT(jsonPayload.version)"
+        }
+      }
+    }
+  ],
+  "alertStrategy": {"notificationRateLimit": {"period": "3600s"}, "autoClose": "3600s"},
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "One of these happened in this cluster:\n\n- **failed**: a rule gives wrong answers, and nothing was restored. A person must decide.\n- **restoring**: a new version broke a rule. The last version that passed is on its way back.\n- **restored**: that version is back and passed its repeat test.\n- **restore-failed**: it is back, but a rule is still wrong. A person must act.\n\nThe reason is in the log: `kubectl -n platform-checker logs deploy/platform-checker --tail=20`"
+  }
+}
