@@ -191,6 +191,7 @@ python3 -B -m unittest discover -s fleet/tests -p test_services.py
 python3 -B -m unittest discover -s fleet/tests -p test_paths.py
 python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
 python3 -B -m unittest discover -s fleet/tests -p test_public_access.py
+python3 -B -m unittest discover -s fleet/tests -p test_checker.py
 python3 -B fleet/tests/real_services.py ../platform-apps fleet/service
 ```
 
@@ -240,6 +241,10 @@ The [offline workload review](containers/) checks one rendered bundle against tr
 Batch policies require the approved image, identity, single completion, a bounded deadline, only explicitly assigned credential mounts and no overlapping scheduled runs. Only the Kubernetes controller identities listed in [the batch policy](dev/templates/_batch.tpl) can create Jobs for a scheduled workload. Verify the controller identity and a scheduled run in the target cluster before relying on this feature. A completed Job has an immutable pod template. Review cleanup and reruns separately. No change to a file in platform-apps deletes it.
 
 AppProjects restrict source, destination and resource kinds. The admission policies scope identities to permitted objects in the domain. Workloads sharing a namespace still depend on trusted review of each service repository and the shared Argo CD controller. These checks do not establish hostile-tenant isolation.
+
+## Watch the rules, and go back by itself
+
+The [platform checker](checker/) tests the rules above in a running cluster all the time. In production it can put back the last version that passed.
 
 ## Prove that admission is in effect
 

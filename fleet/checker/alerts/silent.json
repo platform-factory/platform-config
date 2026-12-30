@@ -1,0 +1,23 @@
+{
+  "displayName": "Platform checker: no passing check for 10 minutes",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "No passing check for 10 minutes",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/platform_checker_passed\" AND resource.type=\"k8s_container\"",
+        "aggregations": [
+          {"alignmentPeriod": "60s", "perSeriesAligner": "ALIGN_SUM", "crossSeriesReducer": "REDUCE_SUM"}
+        ],
+        "comparison": "COMPARISON_LT",
+        "thresholdValue": 1,
+        "duration": "600s",
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_ACTIVE"
+      }
+    }
+  ],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The checker has not reported a passing check for 10 minutes. It may have stopped, or it cannot get a clear answer. **Nothing was restored because of this.**\n\nLook at its last lines: `kubectl -n platform-checker logs deploy/platform-checker --tail=20`"
+  }
+}

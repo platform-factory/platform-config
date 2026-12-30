@@ -1,0 +1,8 @@
+# Off: the checker only reports. On: it may also put back the last version that passed.
+# Without it, the checker has no right to change workload-root at all.
+restore: false
+# Running web services to ask about. Each needs a Deployment and a Service of this name.
+targets:
+  - {namespace: orders, name: hello-world}
+# The same image that management's setup jobs use.
+image: docker.io/library/python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3

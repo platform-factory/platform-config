@@ -1,0 +1,237 @@
+{{- $me := "system:serviceaccount:platform-checker:platform-checker" }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-checker
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+# What the checker may do is decided here, not in its program. This rule comes before the
+# rights below, so the rights never exist without it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: checker-limits
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["*"], operations: ["*"], resources: ["services"]}
+      - {apiGroups: ["apps"], apiVersions: ["*"], operations: ["*"], resources: ["deployments"]}
+      - {apiGroups: ["argoproj.io"], apiVersions: ["*"], operations: ["*"], resources: ["applications"]}
+  matchConditions:
+    - name: only-the-checker
+      expression: request.userInfo.username == {{ $me | squote }}
+  variables:
+    - name: restoring
+      expression: request.resource.group == "argoproj.io"
+    - name: source
+      expression: "variables.restoring ? object.spec.source : null"
+    - name: oldSource
+      expression: "variables.restoring ? oldObject.spec.source : null"
+    - name: routes
+      expression: >-
+        variables.restoring && has(variables.source.helm) && has(variables.source.helm.valuesObject) &&
+        "publicRoutes" in variables.source.helm.valuesObject
+  validations:
+    - expression: variables.restoring || (has(request.dryRun) && request.dryRun)
+      message: The checker may ask about services, and never change them.
+    - expression: >-
+        !variables.restoring ||
+        oldObject.status.history.exists(h, h.revision == variables.source.targetRevision)
+      message: The checker may only go back to a version this cluster has run.
+    # Everything but the version must stay the same.
+    - expression: >-
+        !variables.restoring || (
+          object.status == oldObject.status &&
+          object.spec.size() == oldObject.spec.size() &&
+          object.spec.all(k, k == "source" || (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) &&
+          variables.source.size() == variables.oldSource.size() &&
+          variables.source.all(k, k in ["targetRevision", "helm"] ||
+            (k in variables.oldSource && variables.source[k] == variables.oldSource[k])) &&
+          has(variables.source.helm) == has(variables.oldSource.helm))
+      message: The checker may change only the version.
+    - expression: >-
+        !variables.restoring || !has(variables.source.helm) || (
+          variables.source.helm.size() == variables.oldSource.helm.size() &&
+          variables.source.helm.all(k, k in variables.oldSource.helm &&
+            (k == "valuesObject" || variables.source.helm[k] == variables.oldSource.helm[k])) &&
+          (!has(variables.source.helm.valuesObject) || (
+            variables.source.helm.valuesObject.size() == variables.oldSource.helm.valuesObject.size() &&
+            variables.source.helm.valuesObject.all(k, k in variables.oldSource.helm.valuesObject &&
+              (k == "publicRoutes" ||
+                variables.source.helm.valuesObject[k] == variables.oldSource.helm.valuesObject[k])))))
+      message: The checker may not change a setting.
+    - expression: >-
+        !variables.routes || (
+          variables.source.helm.valuesObject.publicRoutes.revision == variables.source.targetRevision &&
+          variables.source.helm.valuesObject.publicRoutes.size() ==
+            variables.oldSource.helm.valuesObject.publicRoutes.size() &&
+          variables.source.helm.valuesObject.publicRoutes.all(k, k == "revision" ||
+            (k in variables.oldSource.helm.valuesObject.publicRoutes &&
+              variables.source.helm.valuesObject.publicRoutes[k] ==
+                variables.oldSource.helm.valuesObject.publicRoutes[k])))
+      message: The public addresses must move to the same version, with nothing else changed.
+    # A sync request can carry its own objects. This one may only name the version.
+    - expression: >-
+        !variables.restoring || (
+          has(object.operation) && has(object.operation.sync) &&
+          object.operation.all(k, k in ["initiatedBy", "retry", "sync"]) &&
+          object.operation.sync.all(k, k == "revision") &&
+          object.operation.sync.revision == variables.source.targetRevision)
+      message: The checker may only ask for a plain sync of that version.
+    - expression: >-
+        !variables.restoring || ["annotations", "labels", "finalizers", "ownerReferences"].all(k,
+          (k in object.metadata) == (k in oldObject.metadata) &&
+          (!(k in object.metadata) || object.metadata[k] == oldObject.metadata[k]))
+      message: The checker may not change labels, annotations or owners.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: checker-limits
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: checker-limits
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-checker
+  namespace: platform-checker
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# The checker writes here which version passed and what it restored. Git holds no contents,
+# so Argo CD leaves them alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: checker-state
+  namespace: platform-checker
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+{{- $grants := list (dict
+      "namespace" "platform-checker"
+      "rules" (list (dict "apiGroups" (list "") "resources" (list "configmaps") "resourceNames" (list "checker-state") "verbs" (list "get" "update")))) }}
+{{- $verbs := ternary (list "get" "patch") (list "get") .Values.restore }}
+{{- $grants = append $grants (dict
+      "namespace" "argocd"
+      "rules" (list (dict "apiGroups" (list "argoproj.io") "resources" (list "applications") "resourceNames" (list "workload-root") "verbs" $verbs))) }}
+{{- $names := dict }}
+{{- range .Values.targets }}
+{{- $_ := set $names .namespace (append (get $names .namespace | default list) .name) }}
+{{- end }}
+{{- range $namespace, $list := $names }}
+{{- $grants = append $grants (dict
+      "namespace" $namespace
+      "rules" (list
+        (dict "apiGroups" (list "apps") "resources" (list "deployments") "resourceNames" $list "verbs" (list "patch"))
+        (dict "apiGroups" (list "") "resources" (list "services") "resourceNames" $list "verbs" (list "patch")))) }}
+{{- end }}
+{{- range $grants }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: platform-checker
+  namespace: {{ .namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+rules:
+  {{- toYaml .rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: platform-checker
+  namespace: {{ .namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: platform-checker
+subjects:
+  - kind: ServiceAccount
+    name: platform-checker
+    namespace: platform-checker
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: checker-program
+  namespace: platform-checker
+data:
+  checker.py: |
+    {{- .Files.Get "checker.py" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-checker
+  namespace: platform-checker
+spec:
+  replicas: 1
+  # Never two at once, not even during an update.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: platform-checker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: platform-checker
+      annotations:
+        # A changed program starts a new pod.
+        platform.thecloudgeek.io/program: {{ .Files.Get "checker.py" | sha256sum }}
+    spec:
+      serviceAccountName: platform-checker
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: checker
+          image: {{ .Values.image }}
+          command: [python3, -IBu, /app/checker.py]
+          env:
+            - name: RESTORE
+              value: {{ .Values.restore | quote }}
+            - name: TARGETS
+              value: {{ .Values.targets | toJson | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 96Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: app
+          configMap:
+            name: checker-program
