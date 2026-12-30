@@ -24,4 +24,4 @@ paths:
 workloadRegistry: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads
 # The commit of this repository whose fleet/service chart renders each service.
 # Merge a change to that chart first, then name its commit here.
-serviceRevision: "13ea5adff81d7e9ae5b342d2aa8cd7c58fb9331c"
+serviceRevision: "ce924370c693ba9809a0b1b1914a1d35e21751dc"
