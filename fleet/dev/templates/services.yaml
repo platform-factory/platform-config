@@ -6,6 +6,11 @@ are read. The chart itself stays at the reviewed commit in serviceRevision.
 */ -}}
 {{- if .Values.approvedDomains }}
 {{- $github := printf "https://github.com/%s" .Values.gitOwner }}
+{{- /* A list replaces anything written in a service's file. A map would be merged with it. */}}
+{{- $paths := list }}
+{{- range $name, $stages := .Values.paths }}
+  {{- $paths = append $paths (dict "name" $name "stages" $stages) }}
+{{- end }}
 ---
 # Powerful: it can create Applications. Only the chart at the pinned commit
 # renders into it, and a platform-apps file reaches that chart as plain values.
@@ -87,6 +92,7 @@ spec:
                 gitOwner: {{ .Values.gitOwner }}
                 projectId: {{ .Values.platformProjectId }}
                 registry: {{ .Values.workloadRegistry }}
+                paths: {{ $paths | toJson }}
         - repoURL: {{ $github }}/platform-apps.git
           targetRevision: main
           ref: apps

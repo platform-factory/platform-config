@@ -42,13 +42,29 @@ from test_review import fixture
 
 PATH = "orders/hello-world.yaml"
 GOOD = """repositoryId: "12345"
+pathVersion: reference@1
+state: active
+workloads:
+  hello-world: {profile: http}
+"""
+# The format before several workloads. Remove it once no file uses it.
+OLD = """repositoryId: "12345"
 profile: http
 environments: [development, staging, production]
 """
+CHECKOUT = "orders/checkout.yaml"
+SEVERAL = """repositoryId: "123456"
+pathVersion: reference@1
+state: active
+workloads:
+  api: {profile: http}
+  worker: {profile: worker}
+  migrate: {profile: job}
+"""
 
 
-def fleet(environment="production", domains=("orders",)):
-    values = placement(environment)
+def fleet(environment="production", domains=("orders",), **changes):
+    values = placement(environment) | changes
     prefix = values["platformProjectId"].removesuffix("platform")
     values["approvedDomains"] = [
         bound_domain(dict(DOMAIN, name=d, projectId=prefix + d), []) for d in domains
@@ -77,19 +93,58 @@ class Files(unittest.TestCase):
             ("name as ID", GOOD.replace("12345", "hello-world"), "/repositoryId"),
             ("template in ID", GOOD.replace("12345", "{{ .Release.Name }}"), "/repositoryId"),
             ("YAML in ID", GOOD.replace("12345", "1\\nkind: Pod"), "/repositoryId"),
-            ("unknown profile", GOOD.replace("http", "vm"), "/profile"),
+            ("unknown profile", GOOD.replace("http", "vm"), "/hello-world/profile"),
             ("null profile", GOOD.replace("http", "null"), "profile"),
-            ("misspelled environment", GOOD.replace("staging", "prod"), "/environments"),
-            ("repeated environment", GOOD.replace("staging", "development"), "/environments"),
-            ("environments as text", re.sub(r"\[.*]", "production", GOOD), "/environments"),
-            ("null environments", re.sub(r"\[.*]", "null", GOOD), "environments"),
+            ("no profile", GOOD.replace("profile: http", ""), "missing property 'profile'"),
+            ("unknown path", GOOD.replace("@1", "@2"), "does not know the path reference@2"),
+            ("path without a version", GOOD.replace("@1", ""), "/pathVersion"),
+            ("version zero", GOOD.replace("@1", "@0"), "/pathVersion"),
+            ("unknown state", GOOD.replace("active", "paused"), "/state"),
+            ("no workloads", re.sub(r"workloads:.*", "workloads: {}", GOOD, flags=re.S), "/workloads"),
+            ("workloads as a list", re.sub(r"workloads:.*", "workloads: [api]", GOOD, flags=re.S), "/workloads"),
+            ("workload called default", GOOD.replace("hello-world:", "default:"), "propertyName 'default'"),
+            # Helm reads this one as the word true.
+            ("workload called y", GOOD.replace("hello-world:", "y:"), "propertyName 'true'"),
+            ("workload called no", GOOD.replace("hello-world:", '"no":'), "propertyName 'no'"),
+            ("capital in a workload", GOOD.replace("hello-world:", "Api:"), "propertyName 'Api'"),
+            ("two hyphens in a workload", GOOD.replace("hello-world:", "a--b:"), "propertyName 'a--b'"),
+            ("setting in a workload", GOOD.replace("http", "http, image: x"), "properties 'image'"),
+            ("both formats", GOOD + "profile: http\n", "false schema"),
+            ("both lists", GOOD + "environments: [development]\n", "false schema"),
         ):
             with self.subTest(label):
                 self.refused(reason, contents)
-        for key in ("repositoryId", "profile", "environments"):
+        for key in ("repositoryId", "pathVersion", "state"):
             with self.subTest(missing=key):
                 lines = [x for x in GOOD.splitlines() if not x.startswith(key)]
                 self.refused(f"missing property '{key}'", "\n".join(lines))
+
+    def test_the_old_format_still_works_and_mistakes_in_it_are_refused(self):
+        old = render_file(self.root, PATH, OLD)
+        new = render_file(self.root, PATH, GOOD)
+        self.assertEqual(len(old), 3)
+        # Moving a file to the new format changes the folder and nothing else.
+        (before,), (after,) = select(old, "Application"), select(new, "Application")
+        self.assertEqual(before["spec"]["source"].pop("path"), "k8s/prod")
+        self.assertEqual(after["spec"]["source"].pop("path"), "k8s/prod/hello-world")
+        self.assertEqual(old, new)
+        for label, contents, reason in (
+            ("misspelled environment", OLD.replace("staging", "prod"), "/environments"),
+            ("repeated environment", OLD.replace("staging", "development"), "/environments"),
+            ("environments as text", re.sub(r"\[.*]", "production", OLD), "/environments"),
+            ("null environments", re.sub(r"\[.*]", "null", OLD), "environments"),
+            ("no profile", OLD.replace("profile: http\n", ""), "missing property 'profile'"),
+            ("no environments", OLD.split("environments")[0], "missing property 'environments'"),
+        ):
+            with self.subTest(label):
+                self.refused(reason, contents)
+        for environment in ENVIRONMENTS:
+            others = [e for e in ENVIRONMENTS if e != environment]
+            root = fleet(environment)
+            for listed, count in (([environment], 3), (others, 0), ([], 0)):
+                with self.subTest(environment=environment, listed=listed):
+                    contents = re.sub(r"\[.*]", json.dumps(listed), OLD)
+                    self.assertEqual(len(render_file(root, PATH, contents)), count)
         # The platform decides these, so a file that sets one is refused, not ignored.
         for key, value in (
             ("image", REGISTRY + "/other" + TAG),
@@ -130,7 +185,11 @@ class Files(unittest.TestCase):
             with self.subTest(path=path):
                 self.refused(reason, path=path)
         fits = "a-domain-of-22-letters/" + "b" * 30 + ".yaml"
-        self.assertEqual(len(render_file(self.root, fits, GOOD)), 3)
+        self.assertEqual(len(render_file(self.root, fits, GOOD.replace("hello-world:", "b" * 30 + ":"))), 3)
+        # The workload counts too. This name has 53 characters, and one more is refused.
+        longest = "orders/" + "a" * 20 + ".yaml"
+        self.assertEqual(len(render_file(self.root, longest, GOOD.replace("hello-world:", "b" * 24 + ":"))), 3)
+        self.refused("more than 53 characters", GOOD.replace("hello-world:", "b" * 25 + ":"), longest)
 
     def test_platform_values_win_over_the_file(self):
         clean = render_file(self.root, PATH, GOOD)
@@ -143,6 +202,7 @@ class Files(unittest.TestCase):
             "gitOwner": "evil",
             "projectId": "evil-dev-platform",
             "registry": "ghcr.io/evil",
+            "paths": [{"name": "reference@1", "stages": ["development"]}],
         }
         chart = generated(self.root, PATH)["spec"]["sources"][0]
         values = chart["helm"]["valuesObject"]
@@ -156,15 +216,72 @@ class Files(unittest.TestCase):
         self.refused(
             "additional properties 'token' not allowed", GOOD + "platform: {token: x}\n"
         )
+        # A file cannot bring a path of its own, whether as a list or as a map.
+        own = GOOD.replace("reference@1", "mine@1")
+        for paths in ([{"name": "mine@1", "stages": ["production"]}], {"mine@1": ["production"]}):
+            with self.subTest(paths=paths):
+                contents = own + yaml.safe_dump({"platform": {"paths": paths}})
+                self.refused("does not know the path mine@1", contents)
 
-    def test_an_unlisted_environment_gets_nothing(self):
+    def test_an_environment_outside_the_path_gets_nothing(self):
         for environment in ENVIRONMENTS:
             others = [e for e in ENVIRONMENTS if e != environment]
-            root = fleet(environment)
-            for listed, count in (([environment], 3), (others, 0), ([], 0)):
-                with self.subTest(environment=environment, listed=listed):
-                    contents = service_file(SERVICE, environments=listed)
+            root = fleet(environment, paths={"own@1": [environment], "others@1": others})
+            for path, count in (("own@1", 3), ("others@1", 0)):
+                with self.subTest(environment=environment, path=path):
+                    contents = service_file(SERVICE, pathVersion=path)
                     self.assertEqual(len(render_file(root, PATH, contents)), count)
+
+    def test_a_retired_service_gets_nothing_even_if_its_path_is_gone(self):
+        for path in ("reference@1", "gone@7"):
+            with self.subTest(path=path):
+                contents = service_file(SERVICE, state="retired", pathVersion=path)
+                self.assertEqual(render_file(self.root, PATH, contents), [])
+
+    def test_a_new_path_version_moves_no_service(self):
+        paths = {"reference@1": list(ENVIRONMENTS), "reference@2": ["production"]}
+        for environment in ENVIRONMENTS:
+            with self.subTest(environment=environment):
+                before = render_file(fleet(environment), PATH, GOOD)
+                after = render_file(fleet(environment, paths=paths), PATH, GOOD)
+                self.assertEqual(before, after)
+
+    def test_several_workloads(self):
+        docs = render_file(self.root, CHECKOUT, SEVERAL)
+        kinds = {
+            "checkout--api": ["Deployment", "Service"],
+            "checkout--worker": ["Deployment"],
+            "checkout--migrate": ["Job"],
+        }
+        self.assertEqual(names(docs, "ServiceAccount"), kinds.keys())
+        apps = {a["metadata"]["name"]: a for a in select(docs, "Application")}
+        self.assertEqual(apps.keys(), {"orders-" + name for name in kinds})
+        self.assertEqual(names(docs, "AppProject"), apps.keys())
+        for project in select(docs, "AppProject"):
+            name = project["metadata"]["name"]
+            workload = name.removeprefix("orders-")
+            app = apps[name]
+            allowed = project["spec"]["namespaceResourceWhitelist"]
+            # Each workload has its own list, so a web service cannot make a Job.
+            self.assertEqual([x["kind"] for x in allowed], kinds[workload])
+            self.assertEqual(app["spec"]["project"], name)
+            self.assertEqual(
+                app["spec"]["source"]["path"], "k8s/prod/" + workload.split("--")[1]
+            )
+            # One image for all of them, under the service's name.
+            self.assertEqual(
+                app["metadata"]["annotations"]["platform.thecloudgeek.io/image"],
+                REGISTRY + "/checkout",
+            )
+            self.assertEqual(
+                "automated" in app["spec"]["syncPolicy"], workload != "checkout--migrate"
+            )
+
+    def test_a_workload_added_or_dropped_leaves_the_others_alone(self):
+        whole = render_file(self.root, CHECKOUT, SEVERAL)
+        fewer = render_file(self.root, CHECKOUT, SEVERAL.replace("  worker: {profile: worker}\n", ""))
+        self.assertEqual(len(fewer), 6)
+        self.assertEqual([d for d in whole if "worker" not in d["metadata"]["name"]], fewer)
 
     def test_each_profile_gets_only_its_own_types(self):
         for profile, kinds, automatic in (
@@ -244,8 +361,11 @@ class Files(unittest.TestCase):
         # Argo CD changes neither when two files give one generated name.
         root = fleet(domains=("orders", "orders-hello"))
         pair = [
-            (generated(root, path), render_file(root, path, GOOD))
-            for path in ("orders/hello-world.yaml", "orders-hello/world.yaml")
+            (generated(root, path), render_file(root, path, GOOD.replace("hello-world", name)))
+            for path, name in (
+                ("orders/hello-world.yaml", "hello-world"),
+                ("orders-hello/world.yaml", "world"),
+            )
         ]
         self.assertEqual(*(names(docs, "Application") for _, docs in pair))
         self.assertEqual(*(app["metadata"]["name"] for app, _ in pair))
@@ -280,7 +400,7 @@ OWNER_RULE = "Only this service's own Argo CD Application may create or change i
 BATCH_RULE = "Only registered batch workloads and their controller-created Jobs are allowed."
 IMAGE_RULE = "Request the registered workload identity and an approved image release tag."
 BATCH_IMAGE_RULE = (
-    "Use a digest of the workload's own image, one completion, "
+    "Use a digest of the service's own image, one completion, "
     "at most three retries and a one-hour deadline."
 )
 LABEL_RULE = "The pod identity label must match its workload."
@@ -447,6 +567,46 @@ class Rules(unittest.TestCase):
                 with self.subTest(profile=profile, image=image):
                     pod["containers"][0]["image"] = image
                     self.assertEqual(self.refusals(marked(docs[0])), expected)
+
+    def test_workloads_of_one_service_share_its_image_and_nothing_else(self):
+        own, api = REGISTRY + "/checkout", REGISTRY + "/checkout--api"
+        for profile, good, rule in (
+            ("http", TAG, IMAGE_RULE),
+            ("worker", TAG, IMAGE_RULE),
+            ("job", DIGEST, BATCH_IMAGE_RULE),
+            ("cronjob", DIGEST, BATCH_IMAGE_RULE),
+        ):
+            docs, pod = self.workload(profile, "checkout--api", own + good)
+            for image, expected in (
+                (own + good, []),
+                # Its name in the cluster is not an image, and neither is a part of it.
+                (api + good, [rule]),
+                (REGISTRY + "/api" + good, [rule]),
+                (REGISTRY + "/checkout-api" + good, [rule]),
+                (REGISTRY + "/check" + good, [rule]),
+                (REGISTRY + "/hello-world" + good, [rule]),
+                (own + "/api" + good, [rule]),
+            ):
+                with self.subTest(profile=profile, image=image):
+                    pod["containers"][0]["image"] = image
+                    self.assertEqual(self.refusals(marked(docs[0])), expected)
+
+    def test_one_workload_cannot_act_as_another_of_the_same_service(self):
+        image = REGISTRY + "/checkout"
+        (job,), _ = self.workload("job", "checkout--migrate", image + DIGEST)
+        self.assertEqual(self.refusals(marked(job)), [])
+        # The web service's folder asks for the migration job, or for its account.
+        for sender in ("orders-checkout--api", "orders-checkout", "orders-checkout--migrate-x"):
+            with self.subTest(sender=sender):
+                self.assertEqual(self.refusals(marked(job, sender)), [BATCH_RULE])
+        (deployment, _), pod = self.workload("http", "checkout--api", image + TAG)
+        self.assertEqual(self.refusals(marked(deployment)), [])
+        pod["serviceAccountName"] = "checkout--migrate"
+        self.assertEqual(self.refusals(marked(deployment)), [IMAGE_RULE])
+        # Renaming the object to match the account does not help either.
+        deployment["metadata"]["name"] = "checkout--migrate"
+        deployment["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/name"] = "checkout--migrate"
+        self.assertEqual(self.refusals(marked(deployment, "orders-checkout--api")), [OWNER_RULE])
 
     def test_the_default_identity_is_refused(self):
         # Every namespace has this ServiceAccount, so nobody has to register it.

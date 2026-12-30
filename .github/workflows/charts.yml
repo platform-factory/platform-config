@@ -40,6 +40,7 @@ jobs:
         run: |
           HELM=helm python3 fleet/tests/check.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_services.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_paths.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p 'test_*access.py'
 
@@ -60,6 +61,12 @@ jobs:
           python3 -B fleet/tests/admission.py
           python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py
           python3 -B -m unittest discover -s fleet/tests -p test_readiness.py
+
+      # Services rely on a published path staying the same.
+      - name: Compare the published paths with main
+        run: |
+          git show origin/main:fleet/dev/values.yaml > "$RUNNER_TEMP/main-values.yaml"
+          python3 -B fleet/tests/paths.py "$RUNNER_TEMP/main-values.yaml" fleet/dev/values.yaml
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:

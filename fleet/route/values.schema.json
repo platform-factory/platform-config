@@ -9,7 +9,12 @@
   },
   "properties": {
     "host": {"$ref": "#/definitions/label"},
-    "service": {"$ref": "#/definitions/name"},
+    "service": {
+      "description": "The name in the cluster: <service>, or <service>--<workload>.",
+      "type": "string",
+      "maxLength": 51,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*(--[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
     "port": {"type": "integer", "minimum": 1, "maximum": 65535},
     "path": {"type": "string", "maxLength": 128, "pattern": "^/[A-Za-z0-9._~/-]*$"},
     "platform": {

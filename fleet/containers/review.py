@@ -144,8 +144,16 @@ def pod_template(template, name, image, kind, namespace, declarations):
         containers[0],
         "container",
         "name image securityContext resources" + extra,
-        "env volumeMounts" if declarations else "env",
+        "command env volumeMounts" if declarations else "command env",
     )
+    # One image can hold several programs. The command says which one this workload runs.
+    if "command" in c:
+        require(
+            isinstance(c["command"], list)
+            and c["command"]
+            and all(isinstance(word, str) and word for word in c["command"]),
+            "Write the command as a list of words",
+        )
     environment(c.get("env", []), kind, namespace, name)
     check_pod(pod, namespace, name, declarations)
     require(c["image"] == image, "Image differs from the approved image")
@@ -216,16 +224,20 @@ def schedule(value):
 
 def review(data, kind, namespace, name, image, *, declarations=()):
     require(0 < len(data) <= MAX_BYTES, "Expected at most 64 KiB of rendered YAML")
-    for slug in (name, namespace):
-        require(
-            len(slug) <= 40 and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", slug),
-            "Invalid approved name or namespace",
-        )
+    # The name in the cluster is <service>, or <service>--<workload>.
+    slug = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+    require(
+        len(namespace) <= 40
+        and re.fullmatch(slug, namespace)
+        and len(name) <= 51
+        and re.fullmatch(f"{slug}(?:--{slug})?", name),
+        "Invalid approved name or namespace",
+    )
     require(not reserved(namespace), "Reserved namespace")
     require(
         re.fullmatch(
             r"[a-z0-9][a-z0-9.-]+(?:/[a-z0-9][a-z0-9._-]*)+/"
-            + re.escape(name)
+            + re.escape(name.split("--")[0])
             + r"(?:@sha256:[a-f0-9]{64}|:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z)",
             image,
         ),

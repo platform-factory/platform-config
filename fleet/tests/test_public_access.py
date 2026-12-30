@@ -125,6 +125,13 @@ class Public(unittest.TestCase):
             {(d["apiVersion"].rpartition("/")[0], d["kind"]) for d in rendered}, allowed
         )
 
+    def test_a_route_can_name_one_workload_of_a_service(self):
+        result = route(dict(ROUTE, service="checkout--api"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("checkout--", "--api", "checkout---api", "a--b--c", "a" * 52):
+            with self.subTest(name=name):
+                self.assertNotEqual(route(dict(ROUTE, service=name)).returncode, 0)
+
     def test_one_file_makes_one_protected_address(self):
         result = route(ROUTE)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -52,7 +52,7 @@ spec:
         (!has(variables.job.completions) || variables.job.completions == 1) &&
         variables.job.backoffLimit <= 3 &&
         has(variables.job.activeDeadlineSeconds) && variables.job.activeDeadlineSeconds <= 3600
-      message: Use a digest of the workload's own image, one completion, at most three retries and a one-hour deadline.
+      message: Use a digest of the service's own image, one completion, at most three retries and a one-hour deadline.
     {{- include "fleet.credentials" $.secrets | nindent 4 }}
 {{- end }}
 {{- end -}}

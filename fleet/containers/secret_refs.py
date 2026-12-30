@@ -23,7 +23,7 @@ def reserved(namespace):
 def references(namespace, workload, declarations):
     if (
         not re.fullmatch("[a-z][a-z0-9-]{0,39}", namespace)
-        or not re.fullmatch("[a-z][a-z0-9-]{0,39}", workload)
+        or not re.fullmatch("[a-z][a-z0-9-]{0,50}", workload)
         or reserved(namespace)
         or not isinstance(declarations, (list, tuple))
         or len(set(declarations)) != len(declarations)

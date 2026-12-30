@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["environment", "platformProjectId", "approvedDomains", "workloadRegistry", "serviceRevision"],
+  "required": ["environment", "environments", "paths", "platformProjectId", "approvedDomains", "workloadRegistry", "serviceRevision"],
   "additionalProperties": false,
   "definitions": {
     "revision": {
@@ -71,13 +71,37 @@
       "maxLength": 39,
       "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
     },
-    "environment": {"enum": ["development", "staging", "production"]},
-    "releaseEnvironment": {"enum": ["development", "staging", "production"]},
+    "environment": {"$ref": "#/definitions/name"},
+    "releaseEnvironment": {"$ref": "#/definitions/name"},
+    "environments": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/definitions/name"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["folder", "production"],
+        "additionalProperties": false,
+        "properties": {
+          "folder": {"$ref": "#/definitions/name"},
+          "production": {"type": "boolean"}
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "propertyNames": {"maxLength": 60, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*@[1-9][0-9]{0,3}$"},
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"$ref": "#/definitions/name"}
+      }
+    },
     "controllers": {
       "type": "object", "additionalProperties": false,
       "required": ["environment", "observabilityRevision", "secretsRevision"],
       "properties": {
-        "environment": {"enum": ["development", "staging", "production"]},
+        "environment": {"$ref": "#/definitions/name"},
         "telemetry": {
           "type": "object",
           "additionalProperties": false,
