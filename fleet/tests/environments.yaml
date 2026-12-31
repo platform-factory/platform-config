@@ -1,9 +1,0 @@
-# The tests bring their own environments and paths, so they also pass in a fork with
-# other names. test_paths.py checks the real ones in ../dev/values.yaml.
-environment: development
-environments:
-  development: {folder: dev, production: false}
-  staging: {folder: staging, production: false}
-  production: {folder: prod, production: true}
-paths:
-  reference@1: [development, staging, production]

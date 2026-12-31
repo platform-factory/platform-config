@@ -12,7 +12,7 @@ read -r overlay production < <("${PYTHON:-python3}" -c 'import json,sys,yaml
 settings = yaml.safe_load(open(sys.argv[1]))["environments"].get(sys.argv[2])
 if settings:
     print(settings["folder"], json.dumps(settings["production"]))' \
-  "$(dirname "$0")/../dev/values.yaml" "$environment") || fail "$environment is not in environments"
+  "$(dirname "$0")/../dev/values.yaml" "$environment") || fail "$environment is not in environments, or Python has no PyYAML"
 [[ $2 =~ ^[a-z][a-z0-9-]+-${overlay}-platform$ ]] || fail "Unexpected platform project"
 k=(kubectl --context="$1")
 project=$2

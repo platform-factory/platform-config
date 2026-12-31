@@ -34,9 +34,9 @@ paths:
   reference@1: [development, staging, production]
 ```
 
-`folder` is the environment's short name, in `k8s/` and in project names. It is one word of lowercase letters and digits. `production: true` marks where the public web address and other production controls belong. Nothing reads the word production in a name, so `live` works as well.
+`folder` is the environment's short name, in `k8s/` and in project names. It is one word of lowercase letters and digits. Neither the name nor the folder can be a word that YAML reads as true, false or nothing, such as `no` or `on`. `production: true` marks where the public web address and other production controls belong. Nothing reads the word production in a name, so `live` works as well.
 
-A path is the order in which a release goes through environments. A service names one, with its version, in its platform-apps file. **Never change a path that is on `main`**: every service that names it would move at once. Publish the next version, such as `reference@2`, and each service moves when its own file names it. The required check refuses a changed or removed path.
+A path is the order in which a release goes through environments. A service names one, with its version, in its platform-apps file. **Never change a path that is on `main`**: every service that names it would move at once. Publish the next version, such as `reference@2`, and each service moves when its own file names it. The required check refuses a changed or removed path. It also refuses a new folder or production mark for an environment that is on `main`, because its cluster depends on both.
 
 **Move every cluster's pin before the first file names a new path.** The platform-apps check reads the paths on `main`, but each cluster knows only the paths at its own pin. Until its pin moves, a cluster keeps running what it has and shows an error on that service.
 

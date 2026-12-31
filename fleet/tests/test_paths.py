@@ -5,7 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import yaml
-from check import CHART, OWNER, REGISTRY, render_file, select, template
+from check import CHART, OWNER, REGISTRY, only, render_file, select, template
 from paths import changed
 
 # Three installations a fork could choose. The chart must treat them by what they
@@ -58,14 +58,8 @@ def placed(installation, environment, **changes):
 
 
 def render(values, invalid=False):
-    """The whole installation comes from values, so drop the reference one's lists."""
-    chart = yaml.safe_load((CHART / "values.yaml").read_text())
-    drop = {
-        key: {name: None for name in chart[key] if name not in values[key]}
-        for key in ("environments", "paths")
-    }
-    merged = {key: values[key] | drop[key] for key in drop}
-    return template(CHART, values | merged, invalid=invalid)
+    """The whole installation comes from values, and nothing from the chart's own lists."""
+    return template(CHART, values | only(values), invalid=invalid)
 
 
 class Names(unittest.TestCase):
@@ -146,14 +140,33 @@ class Published(unittest.TestCase):
             with self.subTest(after=after):
                 self.assertEqual(len(changed(before, after)), 1)
 
-    def test_every_environment_has_the_file_its_cluster_reads(self):
+    def test_an_environment_keeps_its_folder_and_mark(self):
+        dev, live = {"folder": "dev", "production": False}, {"folder": "live", "production": True}
+        before = {"environments": {"development": dev, "live": live}}
+        self.assertEqual(changed({}, before), [])
+        self.assertEqual(changed(before, before), [])
+        self.assertEqual(changed(before, {"environments": before["environments"] | {"new": dev}}), [])
+        # A retired environment leaves the list. A path that still names it stops that.
+        self.assertEqual(changed(before, {"environments": {"live": live}}), [])
+        for wrong in (live | {"production": False}, live | {"folder": "prod"}):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(len(changed(before, {"environments": {"development": dev, "live": wrong}})), 1)
+
+    def test_every_real_environment_renders_with_the_file_its_cluster_reads(self):
         """platform-management gives a new cluster values-<name>.yaml, and development none."""
-        chart = Path(CHART)
-        for name in yaml.safe_load((chart / "values.yaml").read_text())["environments"]:
-            if name != "development":
-                with self.subTest(environment=name):
-                    own = yaml.safe_load((chart / f"values-{name}.yaml").read_text())
-                    self.assertEqual(own["releaseEnvironment"], name)
+        real = yaml.safe_load((CHART / "values.yaml").read_text())
+        for name, row in real["environments"].items():
+            with self.subTest(environment=name):
+                files = [] if name == "development" else [CHART / f"values-{name}.yaml"]
+                for file in files:
+                    self.assertEqual(yaml.safe_load(file.read_text())["releaseEnvironment"], name)
+                values = placed(real, name, **({"publicRoutes": ROUTES} if row["production"] else {}))
+                # The list and the environment's own file must come from the chart here.
+                for key in (*real, "releaseEnvironment"):
+                    if key not in ("environment", "platformProjectId", "approvedDomains"):
+                        values.pop(key, None)
+                root = template(CHART, values, files=files)
+                self.assertEqual(len(select(root, "Gateway")), int(row["production"]))
 
     def test_the_chart_publishes_paths_it_can_render(self):
         values = yaml.safe_load((Path(CHART) / "values.yaml").read_text())

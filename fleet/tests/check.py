@@ -12,7 +12,16 @@ from pathlib import Path
 import yaml
 
 CHART = Path(__file__).resolve().parents[1] / "dev"
-EXAMPLES = Path(__file__).with_name("environments.yaml")
+# The tests bring their own environments and paths, so they also pass in a fork with
+# other names. test_paths.py checks the real ones in dev/values.yaml.
+EXAMPLE = {
+    "environments": {
+        "development": {"folder": "dev", "production": False},
+        "staging": {"folder": "staging", "production": False},
+        "production": {"folder": "prod", "production": True},
+    },
+    "paths": {"reference@1": ["development", "staging", "production"]},
+}
 DOMAIN = {"name": "orders", "projectId": "example-dev-orders", "ready": True}
 PLATFORM = "example-dev-platform"
 REGISTRY = "us-central1-docker.pkg.dev/example-mgmt/workloads"
@@ -89,8 +98,21 @@ def template(chart, values, *, files=(), name="test", namespace="argocd", invali
     return list(filter(None, yaml.safe_load_all(proc.stdout)))
 
 
+def only(installation):
+    """These environments and paths and no others. Helm adds a list to the chart's own, so
+    take out the chart's other names."""
+    chart = yaml.safe_load((CHART / "values.yaml").read_text())
+    return {
+        key: {name: None for name in chart[key]} | installation[key]
+        for key in ("environments", "paths")
+    }
+
+
 def render(values, *, invalid=False, value_file=None):
-    files = [EXAMPLES, value_file] if value_file else [EXAMPLES]
+    files = [value_file] if value_file else []
+    # What a test gives is added to the example, as Helm would add it to the chart's own.
+    lists = {key: EXAMPLE[key] | values.get(key, {}) for key in EXAMPLE}
+    values = {"environment": "development"} | values | only(lists)
     return template(CHART, values, files=files, invalid=invalid)
 
 

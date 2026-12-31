@@ -8,7 +8,7 @@ controllerRevision: ""
 # the one in each service's repository, k8s/<folder>, and is part of the cluster's
 # project name. It is one word without a hyphen. "production: true" is what lets an
 # environment have public addresses, whatever it is called. Every environment except
-# development also needs a values-<name>.yaml here, and platform-management creates it.
+# development also needs a values-<name>.yaml here. platform-management makes the cluster.
 environments:
   development: {folder: dev, production: false}
   staging: {folder: staging, production: false}
