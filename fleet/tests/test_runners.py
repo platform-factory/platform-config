@@ -93,7 +93,8 @@ class Runners(unittest.TestCase):
         quota = named(self.root, "ResourceQuota", "cicd")["domain-budget"]["spec"]["hard"]
         (container,) = self.set["spec"]["template"]["spec"]["containers"]
         asked = container["resources"]
-        self.assertEqual((asked["requests"]["memory"], asked["limits"]["cpu"]), (quota["requests.memory"], quota["limits.cpu"]))
+        self.assertEqual(asked["requests"]["memory"], quota["requests.memory"])
+        self.assertEqual(asked["limits"]["cpu"], "1", "leave the other half of the machine to Loki, Mimir, Grafana and Argo CD")
         self.assertEqual((self.set["spec"]["minRunners"], self.set["spec"]["maxRunners"]), (0, 1))
 
     def test_the_network_reaches_no_private_address(self):
