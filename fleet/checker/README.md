@@ -59,10 +59,19 @@ Use a reviewed commit on `main`. Start with development. Leave `restore` off unt
 
 1. Put the commit in [install.yaml](install.yaml), apply it and sync `platform-checker` by hand.
 2. Look for `passed`: `kubectl -n platform-checker logs deploy/platform-checker --tail=5`
-3. Create the alerts. This uses your own Google login: `ALERT_EMAIL=you@example.org alerts/create.sh PROJECT_ID`
-4. Switch the checker off for 15 minutes and make sure the email arrives: `kubectl -n platform-checker scale deploy/platform-checker --replicas=0`. Then set it back to 1.
+3. Create the alerts. This uses your own Google login: `ALERT_EMAIL=you@example.org alerts/create.sh PROJECT_ID`. The count starts empty, so expect one early "no passing check" email in the first minutes. Ignore it.
+4. Wait until it has passed for more than 10 minutes. Then switch it off and make sure the email arrives. Ours was raised after 15 minutes, 5 of them Google's own delay: `kubectl -n platform-checker scale deploy/platform-checker --replicas=0`. Then set it back to 1.
 
 It has its own Application and its own version. A bad platform version cannot change or remove it.
+
+## What we have tried
+
+On 31 December 2026 (UTC), in development on GKE:
+
+- **A bad version.** One rule refused every Deployment. The checker put the earlier version back and tested it in 75 seconds. Hello World's pod did not restart. Both emails arrived.
+- **A silent checker.** The email came, and nothing was restored. Short restarts did not raise it.
+
+Not tried yet: a restore in production, where the public routes move back too.
 
 ## After a restore
 
