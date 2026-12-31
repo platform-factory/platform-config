@@ -34,13 +34,17 @@ paths:
   reference@1: [development, staging, production]
 ```
 
-`folder` is the environment's short name, in `k8s/` and in project names. `production: true` marks where the public web address and other production controls belong. Nothing reads the word production in a name, so `live` works as well.
+`folder` is the environment's short name, in `k8s/` and in project names. It is one word of lowercase letters and digits. Neither the name nor the folder can be a word that YAML reads as true, false or nothing, such as `no` or `on`. `production: true` marks where the public web address and other production controls belong. Nothing reads the word production in a name, so `live` works as well.
 
-A path is the order in which a release goes through environments. A service names one, with its version, in its platform-apps file. **Never change a path that is on `main`**: every service that names it would move at once. Publish the next version, such as `reference@2`, and each service moves when its own file names it. The required check refuses a changed or removed path.
+A path is the order in which a release goes through environments. A service names one, with its version, in its platform-apps file. **Never change a path that is on `main`**: every service that names it would move at once. Publish the next version, such as `reference@2`, and each service moves when its own file names it. The required check refuses a changed or removed path. It also refuses a new folder or production mark for an environment that is on `main`, because its cluster depends on both.
 
 **Move every cluster's pin before the first file names a new path.** The platform-apps check reads the paths on `main`, but each cluster knows only the paths at its own pin. Until its pin moves, a cluster keeps running what it has and shows an error on that service.
 
-Management, the optional secret delivery and the telemetry chart still know only `development`, `staging` and `production`. Teach them before you add an environment with another name.
+**Every environment except development needs its own `values-<name>.yaml`** beside values.yaml, with its name as `releaseEnvironment`. Its cluster will not start without the file. This list creates no cluster. [platform-management](https://github.com/platform-factory/platform-management#add-an-environment) does, and has every step.
+
+In a fork without a staging or production environment, leave `values-staging.yaml` and `values-production.yaml` where they are. No cluster reads them, but the tests do.
+
+The optional secret delivery and telemetry charts still know only `development`, `staging` and `production`. Teach them before you use them in an environment with another name.
 
 ## Change the service chart
 
@@ -83,8 +87,9 @@ Service repositories, platform-apps and platform-config all live under `https://
 | development | None, use [values.yaml](dev/values.yaml) | `k8s/dev` | `-dev-platform` |
 | staging | [values-staging.yaml](dev/values-staging.yaml) | `k8s/staging` | `-staging-platform` |
 | production | [values-production.yaml](dev/values-production.yaml) | `k8s/prod` | `-prod-platform` |
+| any other | `values-<name>.yaml` | `k8s/<folder>` | `-<folder>-platform` |
 
-A domain project replaces the final `platform` suffix with its domain name. A mismatched environment, project or environment file fails rendering. The management installer selects the staging or production file explicitly. In those two files, keep `releaseEnvironment` matching the environment and the legacy `controllerRevision` empty. Startup of optional controllers is independent of which services run.
+A domain project replaces the final `platform` suffix with its domain name. A mismatched environment, project or environment file fails rendering. The management installer selects the file by the environment's name. In each file, keep `releaseEnvironment` matching the environment and the legacy `controllerRevision` empty. Startup of optional controllers is independent of which services run.
 
 Each approved domain gets a namespace, restricted Pod Security, quotas, ingress and egress denial, and narrow DNS and GKE metadata egress. There is no ingress, public listener or database access by default. Production can add [public web addresses](#public-web-addresses). In each approved domain, the cluster refuses a Deployment, Service, Job or CronJob that a service's own Application did not make. The Jobs that a CronJob makes are the exception. Kubernetes 1.31 or later with [validating admission policies](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) and enforced NetworkPolicy is required.
 

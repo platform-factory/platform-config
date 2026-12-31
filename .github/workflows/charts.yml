@@ -63,8 +63,8 @@ jobs:
           python3 -B -m unittest discover -s fleet/tests -p test_secret_delivery.py
           python3 -B -m unittest discover -s fleet/tests -p test_readiness.py
 
-      # Services rely on a published path staying the same.
-      - name: Compare the published paths with main
+      # Services rely on a published path staying the same, and clusters on their environment.
+      - name: Compare the environments and published paths with main
         run: |
           git show origin/main:fleet/dev/values.yaml > "$RUNNER_TEMP/main-values.yaml"
           python3 -B fleet/tests/paths.py "$RUNNER_TEMP/main-values.yaml" fleet/dev/values.yaml

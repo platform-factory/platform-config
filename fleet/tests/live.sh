@@ -4,14 +4,15 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-[[ ( $# == 2 || $# == 3 ) && -n $1 ]] || fail "Usage: $0 CONTEXT PLATFORM_PROJECT_ID [development|staging|production]"
+[[ ( $# == 2 || $# == 3 ) && -n $1 ]] || fail "Usage: $0 CONTEXT PLATFORM_PROJECT_ID [ENVIRONMENT, or development]"
 environment=${3:-development}
-case "$environment" in
-  development) overlay=dev; file=values.yaml ;;
-  staging) overlay=staging; file="values-staging.yaml" ;;
-  production) overlay=prod; file="values-production.yaml" ;;
-  *) fail "Unsupported smoke-test environment" ;;
-esac
+file=values-$environment.yaml
+# The folder, such as dev, and whether the environment is marked as production.
+read -r overlay production < <("${PYTHON:-python3}" -c 'import json,sys,yaml
+settings = yaml.safe_load(open(sys.argv[1]))["environments"].get(sys.argv[2])
+if settings:
+    print(settings["folder"], json.dumps(settings["production"]))' \
+  "$(dirname "$0")/../dev/values.yaml" "$environment") || fail "$environment is not in environments, or Python has no PyYAML"
 [[ $2 =~ ^[a-z][a-z0-9-]+-${overlay}-platform$ ]] || fail "Unexpected platform project"
 k=(kubectl --context="$1")
 project=$2
@@ -46,7 +47,7 @@ healthy='.status.sync.status == "Synced" and .status.health.status == "Healthy" 
 verify argocd "$healthy"' and .spec.destination.namespace == "argocd" and
   .spec.source.repoURL == "https://github.com/platform-factory/platform-config.git" and
   .spec.source.path == "fleet/dev" and (.spec.source.targetRevision | test("^[a-f0-9]{40}$")) and
-  ((.spec.source.helm.valueFiles // []) == (if $overlay == "dev" then [] else [$file] end)) and
+  ((.spec.source.helm.valueFiles // []) == (if $environment == "development" then [] else [$file] end)) and
   (.spec.source.helm.valuesObject | .platformProjectId == $project and .environment == $environment
     and any(.approvedDomains[]; .name == "orders" and .projectId == $orders and .ready == true))' \
   applications.argoproj.io/workload-root
@@ -125,7 +126,7 @@ done
 fetch() { curl -q --noproxy '*' -fsS --max-time 5 "http://127.0.0.1:$port$1"; }
 [[ $(fetch /healthz) == Healthy && $(fetch /) == 'Hello, World!' ]] || fail "HTTP check failed"
 
-if [[ $environment == production ]]; then
+if [[ $production == true ]]; then
   domain=$("${k[@]}" -n argocd get applications.argoproj.io/workload-root \
     -o 'jsonpath={.spec.source.helm.valuesObject.publicRoutes.domain}' --request-timeout=20s)
   [[ -n $domain ]] || fail "Production has no public domain"
