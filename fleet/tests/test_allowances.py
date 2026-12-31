@@ -185,6 +185,14 @@ class Requests(unittest.TestCase):
         for docs in (self.made("other"), self.made(state="retired"), render_file(self.root, "orders/ledger.yaml", registered("ledger"))):
             self.assertFalse([name for name in named(docs, "Application") if name.startswith("pf-disks-")])
 
+    def test_a_file_cannot_allow_itself_a_disk(self):
+        """What the platform leaves out, a file could fill in. So the platform always says which disks there are."""
+        own = registered("ledger") + 'platform: {disks: [records/ledger, orders/ledger], revision: "' + "b" * 40 + '"}\n'
+        for docs, path in ((root(allowances={}), "records/ledger.yaml"), (self.root, "orders/ledger.yaml")):
+            with self.subTest(path):
+                self.assertEqual(render_file(docs, path, own), render_file(docs, path, registered("ledger")))
+                self.assertNotIn("pf-disks-", str(render_file(docs, path, own)))
+
     def test_the_request_is_only_data(self):
         docs = self.made()
         app = named(docs, "Application")["pf-disks-records-ledger"]["spec"]
