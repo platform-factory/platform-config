@@ -20,6 +20,7 @@ environments:
 # remove it. Add the next number instead.
 paths:
   reference@1: [development, staging, production]
+  shared@1: [shared-nonprod, shared-prod]
 # The services themselves are listed in platform-apps. These two lines are the
 # platform's half. In a fork, use your own registry and commit.
 #
