@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 CHART = Path(__file__).resolve().parents[1] / "dev"
+EXAMPLES = Path(__file__).with_name("environments.yaml")
 DOMAIN = {"name": "orders", "projectId": "example-dev-orders", "ready": True}
 PLATFORM = "example-dev-platform"
 REGISTRY = "us-central1-docker.pkg.dev/example-mgmt/workloads"
@@ -89,7 +90,7 @@ def template(chart, values, *, files=(), name="test", namespace="argocd", invali
 
 
 def render(values, *, invalid=False, value_file=None):
-    files = [value_file] if value_file else []
+    files = [EXAMPLES, value_file] if value_file else [EXAMPLES]
     return template(CHART, values, files=files, invalid=invalid)
 
 

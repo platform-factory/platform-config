@@ -82,7 +82,7 @@
         "required": ["folder", "production"],
         "additionalProperties": false,
         "properties": {
-          "folder": {"$ref": "#/definitions/name"},
+          "folder": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,16}$"},
           "production": {"type": "boolean"}
         }
       }

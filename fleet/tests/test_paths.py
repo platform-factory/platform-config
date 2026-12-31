@@ -120,6 +120,7 @@ class Names(unittest.TestCase):
             ("no stages", lambda i: i["paths"].update({"odd@1": []}), "/paths"),
             ("no version", lambda i: i["paths"].update({"odd": ["live"]}), "propertyName 'odd'"),
             ("production in words", lambda i: i["environments"]["live"].update(production="yes"), "/production"),
+            ("two words for a folder", lambda i: i["environments"]["quality"].update(folder="quality-a"), "/folder"),
             ("no folder", lambda i: i["environments"]["quality"].pop("folder"), "missing property 'folder'"),
         ):
             with self.subTest(label):
@@ -144,6 +145,15 @@ class Published(unittest.TestCase):
         for after in ({}, {"paths": None}, {"paths": {"a@1": ["y", "x"]}}, {"paths": {"a@1": ["x"]}}):
             with self.subTest(after=after):
                 self.assertEqual(len(changed(before, after)), 1)
+
+    def test_every_environment_has_the_file_its_cluster_reads(self):
+        """platform-management gives a new cluster values-<name>.yaml, and development none."""
+        chart = Path(CHART)
+        for name in yaml.safe_load((chart / "values.yaml").read_text())["environments"]:
+            if name != "development":
+                with self.subTest(environment=name):
+                    own = yaml.safe_load((chart / f"values-{name}.yaml").read_text())
+                    self.assertEqual(own["releaseEnvironment"], name)
 
     def test_the_chart_publishes_paths_it_can_render(self):
         values = yaml.safe_load((Path(CHART) / "values.yaml").read_text())
