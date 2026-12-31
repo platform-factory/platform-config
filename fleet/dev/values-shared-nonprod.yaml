@@ -9,4 +9,4 @@ allowances:
     grafana: {disk: true}
 # The commit of this repository that runs the collector. See ../tools.
 tools:
-  collector: "487f67c98120f62d06cff8301a05084711158fc6"
+  collector: "378736e4302807264d4c7608fcd102d448591347"
