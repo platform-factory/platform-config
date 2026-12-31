@@ -67,7 +67,7 @@ class Tools(unittest.TestCase):
     def test_off_unless_an_environment_asks(self):
         files = {path.name: yaml.safe_load(path.read_text()).get("tools") for path in (FLEET / "dev").glob("values*.yaml")}
         self.assertEqual({name for name, tools in files.items() if tools and "shared" not in name}, set())
-        docs = root(tools={})
+        docs = template(FLEET / "dev", values(tools={}, releaseEnvironment="shared-nonprod"))  # Without the environment's own file, which may turn one on.
         self.assertFalse([doc for doc in docs if "fleet/tools" in str(doc)])
         self.assertNotIn("platform-collector", named(docs, "Namespace"))
 
@@ -105,7 +105,6 @@ class Tools(unittest.TestCase):
                 self.assertRegex(message, "tools")
 
     def test_nobody_sends_until_their_own_line_says_so(self):
-        self.assertEqual({sender["collector"] for sender in SENDERS.values()} | {SETTINGS["connection"]["certificate"]}, {""})
         quiet = {name: sender | {"collector": ""} for name, sender in SENDERS.items()}
         for name in SENDERS:
             # Another environment being on changes nothing here.

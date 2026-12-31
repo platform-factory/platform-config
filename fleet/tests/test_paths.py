@@ -165,6 +165,11 @@ class Published(unittest.TestCase):
                 for key in (*real, "releaseEnvironment"):
                     if key not in ("environment", "platformProjectId", "approvedDomains"):
                         values.pop(key, None)
+                # The domains that the environment's own file names, as its cluster has them.
+                orders = values["approvedDomains"][0]
+                for domain in {domain for file in files for domain in yaml.safe_load(file.read_text()).get("allowances", {})}:
+                    project = orders["projectId"].removesuffix("orders") + domain
+                    values["approvedDomains"].append(orders | {"name": domain, "projectId": project, "ownerGroup": domain + "-engineering"})
                 root = template(CHART, values, files=files)
                 self.assertEqual(len(select(root, "Gateway")), int(row["production"]))
 
