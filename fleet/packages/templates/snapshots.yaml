@@ -1,0 +1,37 @@
+{{- $labels := dict "app.kubernetes.io/name" "snapshots" }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: snapshots
+spec:
+  # Every day at 09:17 UTC.
+  schedule: "17 9 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1200
+      template:
+        metadata:
+          labels: {{ $labels | toJson }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: snapshots
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: snapshots
+              image: {{ printf "%s/pulp%s" .Values.registry .Values.images.pulp }}
+              command: [python, /config/snapshot.py]
+              env:
+                - {name: PACKAGES_DISK, value: {{ .Values.disk.name }}}
+              resources:
+                requests: {cpu: 5m, memory: 32Mi}
+                limits: {cpu: 100m, memory: 128Mi}
+              {{- include "packages.locked" . | nindent 14 }}

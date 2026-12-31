@@ -1,0 +1,146 @@
+{{- $labels := dict "app.kubernetes.io/name" "packages" }}
+# The packages, the database and Pulp's two keys. Nothing here ever deletes this disk. It can grow, never shrink.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.disk.name }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # After a restore, the first disk stays, and Argo CD does not mind.
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  {{- with .Values.disk.snapshot }}
+  dataSource: {apiGroup: snapshot.storage.k8s.io, kind: VolumeSnapshot, name: {{ . }}}
+  {{- end }}
+  storageClassName: {{ .Values.disk.class }}
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: {{ .Values.disk.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: packages
+spec:
+  selector: {{ $labels | toJson }}
+  ports:
+    - {name: index, port: 24817, targetPort: index}
+    - {name: files, port: 24816, targetPort: files}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: packages
+  labels: {{ $labels | toJson }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  # Only one pod can have the disk, so the old one stops first. Builds wait for about a minute.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ $labels | toJson }}
+  template:
+    metadata:
+      labels: {{ $labels | toJson }}
+    spec:
+      serviceAccountName: packages
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        # PostgreSQL refuses a folder that others may write to, so Kubernetes must not touch it again.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: keys
+          command: [sh, /config/keys.sh]
+          {{- include "packages.pulp" (dict "root" $ "name" "keys") | nindent 10 }}
+        # With "Always", it starts before the next step, keeps running, and stops last.
+        - name: database
+          restartPolicy: Always
+          image: {{ .Values.images.database }}
+          args: [-c, listen_addresses=127.0.0.1, -c, shared_buffers=32MB, -c, max_connections=50]
+          env:
+            # Only this pod can reach it, so it has no password.
+            - {name: POSTGRES_HOST_AUTH_METHOD, value: trust}
+            - {name: POSTGRES_USER, value: pulp}
+            - {name: PGDATA, value: /data/database}
+          startupProbe:
+            exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, pulp]}
+            periodSeconds: 2
+            failureThreshold: 150
+          livenessProbe:
+            exec: {command: [pg_isready, -q, -h, 127.0.0.1, -U, pulp]}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            # The image's own user for PostgreSQL.
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp, subPath: database}
+            - {name: tmp, mountPath: /var/run/postgresql, subPath: socket}
+        - name: setup
+          command: [sh, -ec, pulpcore-manager migrate --noinput && python /config/setup.py]
+          resources:
+            requests: {cpu: 20m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          {{- include "packages.pulp" (dict "root" $ "name" "setup") | nindent 10 }}
+      containers:
+        # Answers "which files does this package have", and takes uploads.
+        - name: index
+          command: [pulpcore-api, -b, "0.0.0.0:24817", -w, "1", --timeout, "90"]
+          ports:
+            - {name: index, containerPort: 24817}
+          readinessProbe:
+            httpGet: {path: /pulp/api/v3/status/, port: index}
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: index}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          {{- include "packages.pulp" (dict "root" $ "name" "index") | nindent 10 }}
+        # Sends the files, and fetches a public one the first time.
+        - name: files
+          command: [pulpcore-content, -b, "0.0.0.0:24816", -w, "1", --timeout, "90"]
+          ports:
+            - {name: files, containerPort: 24816}
+          readinessProbe:
+            httpGet: {path: /pulp/content/, port: files}
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: files}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 20m, memory: 192Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          {{- include "packages.pulp" (dict "root" $ "name" "files") | nindent 10 }}
+        # Puts an uploaded package in its list.
+        - name: worker
+          command: [pulpcore-worker]
+          resources:
+            requests: {cpu: 10m, memory: 160Mi}
+            limits: {cpu: 250m, memory: 512Mi}
+          {{- include "packages.pulp" (dict "root" $ "name" "worker") | nindent 10 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ .Values.disk.name }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}

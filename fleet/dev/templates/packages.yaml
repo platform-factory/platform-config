@@ -1,0 +1,223 @@
+{{- /*
+Our own package server, for jobs on our own runners. An environment gets it only by naming a commit of
+this repository under "packages", whose fleet/packages chart runs it.
+
+It keeps copies of public packages and holds our own private ones. Only runner jobs can connect to it.
+*/ -}}
+{{- with .Values.packages }}
+{{- $env := $.Values.environment }}
+{{- $disk := .disk | default (dict "name" "packages") }}
+{{- if not $.Values.runners }}{{ fail "packages: only jobs on our own runners can use it, so it needs runners" }}{{ end }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-packages
+  labels:
+    platform.thecloudgeek.io/environment: {{ $env }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+# The server has no rights in the cluster or in Google Cloud.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: packages
+  namespace: platform-packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# How a snapshot of the disk is made. Deleting the snapshot in Kubernetes deletes it in Google Cloud.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+driver: pd.csi.storage.gke.io
+deletionPolicy: Delete
+---
+# The daily job may make and delete snapshots here, and nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: snapshots
+  namespace: platform-packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: snapshots
+  namespace: platform-packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshots]
+    verbs: [create, get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: snapshots
+  namespace: platform-packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: snapshots}
+subjects:
+  - {kind: ServiceAccount, name: snapshots, namespace: platform-packages}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: snapshots
+  namespace: platform-packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: snapshots}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "packages.toNames" . | nindent 4 }}
+    # The cluster's own API.
+    - to:
+        - ipBlock: {cidr: {{ $.Values.runners.api }}}
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: packages
+  namespace: platform-packages
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: packages}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cicd}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: runner}
+      ports:
+        - {protocol: TCP, port: 24816}
+        - {protocol: TCP, port: 24817}
+  egress:
+    {{- include "packages.toNames" . | nindent 4 }}
+    # pypi.org, and GitHub's public keys. Neither has a fixed address.
+    {{- include "runners.toInternet" . | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.packages.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+    - name: images
+      expression: >-
+        variables.pod.containers.map(c, c.image) +
+        (has(variables.pod.initContainers) ? variables.pod.initContainers.map(c, c.image) : [])
+  validations:
+    - expression: >-
+        variables.pod.serviceAccountName in ["packages", "snapshots"] &&
+        (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+        variables.images.all(image, image.matches("^[^@]+@sha256:[0-9a-f]{64}$") &&
+          (image.startsWith("{{ $.Values.workloadRegistry }}/pulp:") || image.startsWith("docker.io/library/postgres:")))
+      message: Only the package server, its database and the snapshot job run here, from exact images.
+    # The server handles files from outside, so it never gets a token for the cluster. The job that has one never gets the disk.
+    - expression: >-
+        variables.pod.serviceAccountName == "packages"
+        ? (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+           variables.pod.volumes.all(v, has(v.emptyDir) ||
+             (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == "{{ $disk.name }}")))
+        : (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.projected)))
+      message: The server gets its disk and no token. The snapshot job gets a token and no disk.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.packages.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.packages.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-packages
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-packages
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: platform-packages
+      server: https://kubernetes.default.svc
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}
+    - {group: batch, kind: CronJob}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-packages
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform-packages
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ .revision | quote }}
+    path: fleet/packages
+    helm:
+      releaseName: packages
+      valuesObject:
+        registry: {{ $.Values.workloadRegistry }}
+        disk: {{ $disk | toJson }}
+        github:
+          audience: packages-{{ $env }}
+          organization: {{ .organization | quote }}
+          publishers: {{ .publishers | default list | toJson }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-packages
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+{{- end }}
