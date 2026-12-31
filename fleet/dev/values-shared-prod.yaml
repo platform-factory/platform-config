@@ -16,3 +16,10 @@ tools:
 runners:
   revision: "c6e95802048f6b305ab94b79cb660bca2d1c14e0"
   api: 172.25.255.240/28
+
+# Our own package server, for jobs on our own runners. See ../packages.
+packages:
+  revision: "5da71b29eaa8cdfd0a9256523de67c489fca8963"
+  # The numbers of our GitHub organization, and of the repositories that may publish: runner-check.
+  organization: "310706898"
+  publishers: ["1519872403"]
