@@ -10,3 +10,8 @@ allowances:
 # The commit of this repository that runs the collector. See ../tools.
 tools:
   collector: "672a0b742aa6f4a21e8c118a6fbf9d4c05563658"
+
+# Our own GitHub runners. The range holds the private address of this cluster's API.
+runners:
+  revision: "6f4755cb55fa650230590d4cbe5f156184c7e00c"
+  api: 172.26.255.240/28
