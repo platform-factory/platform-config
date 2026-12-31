@@ -1,5 +1,7 @@
 # Development OpenTelemetry gateway
 
+For the collectors that read container logs and metrics on each machine, see [the collector and receiver guide](../tools/). This page covers the optional gateway for telemetry sent by applications.
+
 This chart runs a single [OpenTelemetry Collector Core 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/blob/v0.167.0/distributions/otelcol/manifest.yaml) in the workload cluster. It receives pushed OTLP metrics, logs and traces. The chart starts disabled. The [fleet chart](../dev/) adds a private instance, from a pinned revision, only when [`controllers`](../README.md#independent-controller-pins) is set. No environment file here sets it. Skip manual installation when Argo CD manages it. Installing the chart without overrides creates no Kubernetes objects.
 
 Enabling the chart creates a dedicated service account with no token mount, a ConfigMap, one small Deployment, a ClusterIP Service and a NetworkPolicy. The Collector requests 50m CPU and 96 MiB of memory and is limited to 250m and 192 MiB. The chart installs no ingress route, node agent, application instrumentation, long-term storage or dashboard. The [basic debug exporter](https://github.com/open-telemetry/opentelemetry-collector/blob/v0.167.0/exporter/debugexporter/README.md#basic-verbosity) reports counts and Collector metadata in its logs. Use synthetic data for the trial.
