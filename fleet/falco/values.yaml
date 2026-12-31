@@ -1,0 +1,59 @@
+# Nothing here differs between environments. fleet/dev/templates/falco.yaml has the namespace, the
+# network rule, and the rule for pods. To upgrade, see README.md.
+falco:
+  image:
+    registry: mirror.gcr.io
+    tag: 0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+  serviceAccount: {create: false, name: falco}
+  # Falco watches through small programs that the Linux kernel checks and runs (eBPF).
+  driver:
+    kind: modern_ebpf
+    modernEbpf: {leastPrivileged: true}
+  # The image holds the stable rules. Nothing downloads others.
+  falcoctl:
+    artifact:
+      install: {enabled: false}
+      follow: {enabled: false}
+  # Four rights to watch the kernel, and one to read the files of other users' programs.
+  # Every other right is gone. It isn't "privileged", which would be full control.
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    appArmorProfile: {type: Unconfined}
+    capabilities:
+      drop: [ALL]
+      add: [BPF, PERFMON, SYS_RESOURCE, SYS_PTRACE, DAC_OVERRIDE]
+  # On every machine, whatever it is reserved for.
+  tolerations:
+    - {operator: Exists}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+  # Names the pod behind each event. Google's machines have only containerd.
+  collectors:
+    containerEngine:
+      engines:
+        docker: {enabled: false}
+        podman: {enabled: false}
+        containerd: {enabled: false}
+        cri: {enabled: true, sockets: [/run/containerd/containerd.sock]}
+        lxc: {enabled: false}
+        libvirt_lxc: {enabled: false}
+        bpm: {enabled: false}
+  falco:
+    # One line of JSON for each report, in the pod's own log. The collector and Google both read that.
+    json_output: true
+    stdout_output: {enabled: true}
+    syslog_output: {enabled: false}
+    log_syslog: false
+    # Leaves out the lowest levels, "informational" and "debug".
+    priority: notice
+  # What is normal here. Each exception says why.
+  customRules:
+    platform.yaml: |
+      # These talk to the cluster's API all day, because that is their job. Every other program that does is reported.
+      - macro: user_known_contact_k8s_api_server_activities
+        condition: >
+          (k8s.ns.name in (argocd, platform-checker, platform-collector, platform-trivy, kube-system, gmp-system)
+           or k8s.ns.name startswith gke-managed-)
+        override: {condition: replace}

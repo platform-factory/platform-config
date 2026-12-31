@@ -1,0 +1,11 @@
+apiVersion: v2
+name: falco
+description: Reports when a program in a cluster does something that attackers do
+type: application
+version: 0.1.0
+# The official chart. A copy is in charts/, so a change upstream can't reach a cluster.
+# test_falco.py checks that the copy is the official file.
+dependencies:
+  - name: falco
+    version: 9.2.2
+    repository: https://falcosecurity.github.io/charts
