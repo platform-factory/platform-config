@@ -252,6 +252,25 @@
         }
       }
     },
+    "packages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "organization"],
+      "properties": {
+        "revision": {"$ref": "#/definitions/revision"},
+        "organization": {
+          "type": "string",
+          "$comment": "The number of the GitHub organization whose jobs may read private packages.",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "publishers": {
+          "type": "array",
+          "uniqueItems": true,
+          "$comment": "The numbers of the GitHub repositories that may publish.",
+          "items": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+        }
+      }
+    },
     "connection": {
       "type": "object",
       "additionalProperties": false,
