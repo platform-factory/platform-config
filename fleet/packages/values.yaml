@@ -2,7 +2,7 @@
 registry: ""
 images:
   # Our own image, from the "pulp" repository: its tag and its digest.
-  pulp: ""
+  pulp: ":f4c0a24ed424-20261231T210158Z@sha256:bfd1c30b03890eb9e4002c8f8aae6e4c1c69f927f7d99efb55444e9536b8e0ef"
   database: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
 # The name that jobs connect to.
 host: packages.platform-packages
