@@ -4,8 +4,10 @@ import sys
 import unittest
 from pathlib import Path
 
+import celpy
 from check import (
     BASE,
+    COLLECTOR,
     DIGEST,
     ENVIRONMENTS,
     REGISTRY,
@@ -38,6 +40,34 @@ class Admission(unittest.TestCase):
                         {"name": "PF_TELEMETRY", "value": "enabled"}
                     ]
                 check_resources(rendered, objects)
+
+    def test_only_the_garbage_collector_loses_the_proxy(self):
+        # Every cluster needs this rule, so an empty root must have it too.
+        for values in ({}, BASE):
+            policy, binding = (
+                {obj["metadata"]["name"]: obj["spec"] for obj in select(render(values), kind)}[COLLECTOR]
+                for kind in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")
+            )
+            self.assertEqual(policy["failurePolicy"], "Fail")
+            (match,) = policy["matchConstraints"]["resourceRules"]
+            self.assertEqual(match["operations"], ["CONNECT"])
+            self.assertEqual(match["resources"], ["pods/proxy", "services/proxy", "nodes/proxy"])
+            self.assertEqual(binding, {"policyName": COLLECTOR, "validationActions": ["Deny"]})
+            # It refuses whoever it matches, so it must match nobody else.
+            self.assertEqual([rule["expression"] for rule in policy["validations"]], ["false"])
+            (condition,) = policy["matchConditions"]
+            cel = celpy.Environment()
+            program = cel.program(cel.compile(condition["expression"]))
+            for user, matched in (
+                ("system:serviceaccount:kube-system:generic-garbage-collector", True),
+                ("system:kube-controller-manager", True),
+                ("system:serviceaccount:argocd:generic-garbage-collector", False),
+                ("system:serviceaccount:argocd:argocd-application-controller", False),
+                ("operator@example.org", False),
+            ):
+                with self.subTest(user=user):
+                    request = celpy.json_to_cel({"userInfo": {"username": user}})
+                    self.assertEqual(bool(program.evaluate({"request": request})), matched)
 
     def test_release_tag_admission(self):
         repo = REGISTRY + "/hello-world"

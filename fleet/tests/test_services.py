@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 from check import (
+    COLLECTOR,
     BASE,
     CHART,
     DIGEST,
@@ -395,6 +396,7 @@ def rules_with_secrets():
     return {
         p["metadata"]["name"].split(".")[0]: p["spec"]
         for p in select(render(values), "ValidatingAdmissionPolicy")
+        if p["metadata"]["name"] != COLLECTOR
     }
 
 
