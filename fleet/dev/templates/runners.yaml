@@ -1,0 +1,220 @@
+{{- /*
+Our own GitHub runners, for private repositories. An environment gets them only by naming a commit of
+this repository under "runners", whose fleet/runners chart runs them.
+
+The controller and the listener, which know the GitHub App's key, run in platform-runners. The jobs run
+in the cicd domain, one pod for each job. The pod rules below keep the key away from the jobs.
+*/ -}}
+{{- with .Values.runners }}
+{{- $env := $.Values.environment }}
+{{- $cicd := false }}
+{{- range $.Values.approvedDomains }}{{ if eq .name "cicd" }}{{ $cicd = true }}{{ end }}{{ end }}
+{{- if not $cicd }}{{ fail "runners need the cicd domain" }}{{ end }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-runners
+  labels:
+    platform.thecloudgeek.io/environment: {{ $env }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+# The identity of a job. It has no rights in the cluster or in Google Cloud.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runner
+  namespace: cicd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runners
+  namespace: platform-runners
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchExpressions:
+              - {key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The cluster's own API.
+    - to:
+        - ipBlock: {cidr: {{ .api }}}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- include "runners.toInternet" . | nindent 4 }}
+---
+# On top of the domain's own rules, which refuse everything except names (DNS) and Google's metadata.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allowed-runner
+  namespace: cicd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: runner}
+  policyTypes: [Egress]
+  egress:
+    {{- include "runners.toInternet" . | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: jobs-on-runners.cicd.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        variables.pod.serviceAccountName == "runner" &&
+        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+        {{- include "runners.onlyImage" "ghcr.io/actions/actions-runner:" | nindent 8 }}
+      message: Only GitHub's runner runs here, from an exact image and without rights in the cluster.
+    # Its own registration is a Secret with the pod's name. It is good for one runner.
+    - expression: >-
+        object.metadata.name != "github-app" && !has(variables.pod.imagePullSecrets) &&
+        variables.pod.containers.all(c, !has(c.envFrom) &&
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
+            e.valueFrom.secretKeyRef.name == object.metadata.name)))
+      message: A runner may read its own registration, and no other Secret.
+    - expression: >-
+        !has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir))
+      message: A runner gets an empty folder, and nothing else to mount.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: jobs-on-runners.cicd.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: jobs-on-runners.cicd.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: cicd
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.runners.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        {{- include "runners.onlyImage" "ghcr.io/actions/gha-runner-scale-set-controller:" | nindent 8 }}
+      message: Only the runners' controller and listener run here, from an exact image.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.runners.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.runners.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-runners
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-runners
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: platform-runners
+      server: https://kubernetes.default.svc
+    - namespace: cicd
+      server: https://kubernetes.default.svc
+  # The four kinds of object that GitHub's controller adds to Kubernetes.
+  clusterResourceWhitelist:
+    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ServiceAccount}
+    - {group: apps, kind: Deployment}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
+    - {group: actions.github.com, kind: AutoscalingRunnerSet}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-runners
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform-runners
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ .revision | quote }}
+    path: fleet/runners
+    helm:
+      releaseName: runners
+      valuesObject:
+        set:
+          githubConfigUrl: https://github.com/{{ $.Values.gitOwner }}
+          runnerGroup: {{ $env }}
+          runnerScaleSetName: {{ $env }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-runners
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+      # Two of the new kinds are too large for the annotation that Argo CD writes otherwise.
+      - ServerSideApply=true
+      # The runner set is of a kind that the same sync adds.
+      - SkipDryRunOnMissingResource=true
+{{- end }}

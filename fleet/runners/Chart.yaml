@@ -1,0 +1,16 @@
+apiVersion: v2
+name: runners
+description: Our own GitHub Actions runners, for private repositories
+type: application
+version: 0.1.0
+# GitHub's two official charts. Copies of them are in charts/, so a change upstream
+# can't reach a cluster. test_runners.py checks that the copies are the official files.
+dependencies:
+  - name: gha-runner-scale-set-controller
+    alias: controller
+    version: 0.15.1
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+  - name: gha-runner-scale-set
+    alias: set
+    version: 0.15.1
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
