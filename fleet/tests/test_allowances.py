@@ -19,13 +19,13 @@ ALLOWANCES = {"records": {"ledger": {"disk": True, "bucket": True, "callers": ["
 PATHS = {"reference@1": ["development", "staging", "production"]}
 
 
-def root(allowances=ALLOWANCES, domains=("records", "orders"), **changes):
+def root(allowances=ALLOWANCES, domains=("records", "orders"), invalid=False, **changes):
     """The development cluster, with a domain that has allowances and one that has none."""
     approved = [{"name": name, "projectId": "example-dev-" + name, "ready": True, "ownerGroup": name + "-engineering", "bindings": []}
                 for name in domains]  # fmt: skip
     given = {"gitOwner": "example", "environment": "development", "platformProjectId": "example-dev-platform", "approvedDomains": approved,
              "workloadRegistry": REGISTRY, "paths": PATHS, "allowances": allowances}  # fmt: skip
-    return template(FLEET / "dev", given | changes)
+    return template(FLEET / "dev", given | changes, invalid=invalid)
 
 
 def registered(name, *workloads, state="active"):
@@ -101,6 +101,51 @@ class Disks(unittest.TestCase):
         self.assertFalse(self.allowed(name="other"), "a service of the same domain")
         self.assertFalse(self.allowed(name="ledger-copy"), "a name that starts the same")
         self.assertFalse(self.allowed(policy=rule(self.root, "deployments", "orders"), namespace="orders"), "a service of another domain")
+
+    def test_no_other_kind_can_make_a_pod(self):
+        """Argo CD's list of kinds already stops a bare pod or a StatefulSet. The cluster refuses it too."""
+        policy, controller = rule(self.root, "pods"), "system:serviceaccount:kube-system:replicaset-controller"
+        owner = {"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "ledger-1", "controller": True}
+
+        def pod(name="ledger", claim="ledger", owner=owner, **more):
+            spec = deployment(name)["spec"]["template"]["spec"] | more
+            spec["volumes"] = [{"name": "disk", "persistentVolumeClaim": {"claimName": claim}}]
+            return {"apiVersion": "v1", "kind": "Pod", "spec": spec, "metadata": {
+                "name": "x", "namespace": "records", "labels": {"app.kubernetes.io/name": name}, "ownerReferences": [owner]}}  # fmt: skip
+
+        self.assertTrue(permitted(policy, pod(), controller))
+        self.assertTrue(permitted(policy, pod("ledger--writer", "ledger--writer"), controller))
+        stateful = {"apiVersion": "apps/v1", "kind": "StatefulSet", "name": "ledger", "controller": True}
+        for what, made, user in (
+            ("a person", pod(), "reviewer"),
+            ("a StatefulSet", pod(owner=stateful), "system:serviceaccount:kube-system:statefulset-controller"),
+            ("a StatefulSet's pod from a trusted controller", pod(owner=stateful), controller),
+            ("another service's disk", pod(claim="viewer"), controller),
+            ("a disk without an allowance", pod("other", "other"), controller),
+            ("a container added later", pod(ephemeralContainers=[{"name": "debug", "image": "busybox"}]), controller),
+        ):
+            with self.subTest(what):
+                self.assertFalse(permitted(policy, made, user))
+        # A domain without disks or secrets keeps the rules it had.
+        self.assertFalse([name for name in named(self.root, "ValidatingAdmissionPolicy") if name.startswith(("pods.orders", "persistentvolumeclaims.orders"))])
+
+    def test_only_the_platform_asks_for_a_disk(self):
+        policy = rule(self.root, "persistentvolumeclaims")
+
+        def claim(name, app):
+            whole = {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": name, "namespace": "records"}}
+            return marked(whole, app) if app else whole
+
+        self.assertTrue(permitted(policy, claim("ledger", "pf-disks-records-ledger")))
+        self.assertTrue(permitted(policy, claim("ledger--writer", "pf-disks-records-ledger")))
+        for name, app in (("ledger", None), ("ledger", "records-ledger"), ("ledger", "pf-disks-records-viewer"),
+                          ("ledger", "pf-disks-records-ledger-copy"), ("other", "pf-disks-records-other")):  # fmt: skip
+            with self.subTest(name=name, app=app):
+                self.assertFalse(permitted(policy, claim(name, app)))
+
+    def test_every_rule_is_switched_on(self):
+        docs = self.root
+        self.assertEqual({doc["spec"]["policyName"] for doc in select(docs, "ValidatingAdmissionPolicyBinding")}, set(named(docs, "ValidatingAdmissionPolicy")))
 
     def test_jobs_get_no_disk(self):
         self.assertNotIn("persistentVolumeClaim", str(rule(self.root, "jobs")) + str(rule(self.root, "cronjobs")))
@@ -214,6 +259,10 @@ class Callers(unittest.TestCase):
         (way,) = rules["allowed-ledger"]["egress"]
         self.assertEqual(way["ports"], [{"protocol": "TCP", "port": 443}])
         self.assertIn("10.0.0.0/8", way["to"][0]["ipBlock"]["except"])
+
+    def test_a_caller_that_could_not_get_out_is_refused(self):
+        elsewhere = {"records": {"ledger": {"callers": ["orders/api"]}}}
+        self.assertIn("the caller orders/api is in another domain", root(allowances=elsewhere, invalid=True))
 
 
 if __name__ == "__main__":

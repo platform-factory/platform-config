@@ -54,6 +54,9 @@ spec:
     - from:
         {{- range . }}
         {{- $caller := splitList "/" . }}
+        {{- if not (or (eq (first $caller) $domain.name) (hasPrefix "platform-" (first $caller))) }}
+        {{- fail (printf "%s/%s: the caller %s is in another domain, whose own rules would stop it" $domain.name $name .) }}
+        {{- end }}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: {{ first $caller | quote }}}
           podSelector:

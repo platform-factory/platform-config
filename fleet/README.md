@@ -78,9 +78,10 @@ The [storage chart](storage/) turns that file into a disk or a bucket, and refus
 | Largest | 50 GiB | No limit, so watch the cost |
 
 - **Nothing here deletes data.** Take the request away, retire the service or delete its Application, and the disk and the bucket stay. They also keep costing money, so a person removes them by hand.
+- **Asking for less access takes two steps.** Change the request, or `allowances`, and then sync with Prune: the bucket's Application on management for its access, `workload-root` for the network. Without Prune, the old access stays. The bucket itself is never pruned.
 - **A disk can grow, never shrink.** Change the size in the request.
 - **Losing a disk loses what is on it.** There is no backup. Keep anything that matters in the bucket.
-- **`callers` opens the network.** Without it, nothing can connect to a service in a domain. The named workloads can then reach it on port 8080, and nothing else can. A service with a bucket can also open HTTPS connections to any public address, because Google's bucket service has no fixed ones.
+- **`callers` opens the network.** Without it, nothing can connect to a service in a domain. The named workloads can then reach it on port 8080, and nothing else can. A caller is in the same domain, or is a platform program such as the collector. A service with a bucket can also open HTTPS connections to any public address, because Google's bucket service has no fixed ones. Both openings are only for the workload that has the service's own name.
 - **A domain with disks gets no secrets.** The two rules do not fit together yet, so the chart refuses both at once.
 
 An environment without `allowances` has no disks or buckets, and none of these rules.

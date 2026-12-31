@@ -38,7 +38,7 @@ spec:
         {{- include "fleet.taggedImage" "object.metadata.name" | nindent 8 }}
       message: Request the registered workload identity and an approved image release tag.
     {{- if $disks }}
-    {{- include "fleet.ownDisk" (dict "services" $disks) | nindent 4 }}
+    {{- include "fleet.ownDisk" (dict "services" $disks "name" "object.metadata.name") | nindent 4 }}
     {{- else }}
     {{- include "fleet.credentials" $secrets | nindent 4 }}
     {{- end }}
@@ -76,9 +76,13 @@ spec:
       message: Only this service's own Argo CD Application may create or change it.
 {{- $resources := list "services" "deployments" "jobs" "cronjobs" }}
 {{- include "fleet.batch" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets) | nindent 0 }}
-{{- if $secrets }}
+{{- if or $secrets $disks }}
   {{- $resources = append $resources "pods" }}
-  {{- include "fleet.podCredentials" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets) | nindent 0 }}
+  {{- include "fleet.podCredentials" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets "disks" $disks) | nindent 0 }}
+{{- end }}
+{{- if $disks }}
+  {{- $resources = append $resources "persistentvolumeclaims" }}
+  {{- include "fleet.diskRequests" (dict "domain" $domain "services" $disks) | nindent 0 }}
 {{- end }}
 {{- range $resources }}
 ---

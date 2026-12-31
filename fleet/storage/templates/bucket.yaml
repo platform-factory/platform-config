@@ -33,7 +33,7 @@ spec:
 {{- $name := include "storage.workload" (dict "service" $p.service "workload" $workload) }}
 {{- range get $roles $access }}
 ---
-# Only this workload, only in this bucket. Taking the line out of the request takes the access away.
+# Only this workload, only in this bucket. A smaller request takes access away only when a person syncs it with Prune.
 apiVersion: iam.cnrm.cloud.google.com/v1beta1
 kind: IAMPolicyMember
 metadata:
