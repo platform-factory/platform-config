@@ -28,8 +28,9 @@ receivers:
 processors:
   memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
 {{- /* Loki takes at most 4 MB at once, and answers a larger request the same way for ever. So limit the size, not the
-number of lines. When the queue is full, reading waits: the lines stay in their files. */}}
-{{- define "queue" }}{sizer: bytes, queue_size: 30000000, block_on_overflow: true, batch: {flush_timeout: 1s, min_size: 500000, max_size: 1000000}}{{ end }}
+number of lines. When the queue is full, reading waits: the lines stay in their files. And send one request at a time.
+Loki refuses a line that is an hour older than the newest one of the same program, so nothing may overtake. */}}
+{{- define "queue" }}{num_consumers: 1, sizer: bytes, queue_size: 30000000, block_on_overflow: true, batch: {flush_timeout: 1s, min_size: 500000, max_size: 1000000}}{{ end }}
 exporters:
   {{- with .Values.sendTo }}
   otlphttp:
