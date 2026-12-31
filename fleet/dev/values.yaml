@@ -50,6 +50,6 @@ connection:
     CaCtOi6BZSgfRzXM+cZVtIzyyMeZcFo=
     -----END CERTIFICATE-----
   senders:
-    development: {address: 10.120.0.250, port: 4401, collector: ""}
+    development: {address: 10.120.0.250, port: 4401, collector: "378736e4302807264d4c7608fcd102d448591347"}
     staging: {address: 10.130.0.250, port: 4402, collector: ""}
     production: {address: 10.140.0.250, port: 4403, collector: ""}
