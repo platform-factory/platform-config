@@ -9,7 +9,8 @@ in the cicd domain, one pod for each job. The pod rules below keep the key away 
 {{- $env := $.Values.environment }}
 {{- $cicd := false }}
 {{- range $.Values.approvedDomains }}{{ if eq .name "cicd" }}{{ $cicd = true }}{{ end }}{{ end }}
-{{- if not $cicd }}{{ fail "runners need the cicd domain" }}{{ end }}
+{{- /* A new cluster reads its settings before it has any domain, so wait for this one. */ -}}
+{{- if $cicd }}
 ---
 apiVersion: v1
 kind: Namespace
@@ -217,4 +218,5 @@ spec:
       - ServerSideApply=true
       # The runner set is of a kind that the same sync adds.
       - SkipDryRunOnMissingResource=true
+{{- end }}
 {{- end }}
