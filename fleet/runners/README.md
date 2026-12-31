@@ -33,7 +33,7 @@ A job can do the following:
 A job can't do the following:
 
 - Build a container image, or use `container:`, `services:`, or an action that runs in Docker. Docker needs rights over the whole machine, and the `cicd` domain refuses them.
-- Reach a private address, such as Loki, Grafana, or the private address of the cluster's API. The API also has a public name. A job can connect to it, but has no permission there.
+- Reach a private address other than the package server, such as Loki, Grafana, or the private address of the cluster's API. The API also has a public name. A job can connect to it, but has no permission there.
 - Use Google Cloud. Its identity has no permissions.
 
 One job runs at a time in each environment. The next one waits.

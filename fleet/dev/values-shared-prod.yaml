@@ -14,5 +14,5 @@ tools:
 
 # Our own GitHub runners. The range holds the private address of this cluster's API.
 runners:
-  revision: "4cbe0021d58dae8b2dde58610b6a8c9a641a72fc"
+  revision: "c6e95802048f6b305ab94b79cb660bca2d1c14e0"
   api: 172.25.255.240/28

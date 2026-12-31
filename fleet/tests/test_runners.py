@@ -106,6 +106,16 @@ class Runners(unittest.TestCase):
         self.assertNotIn(API, str(rules[0]), "a job must not reach the cluster's API")
         self.assertEqual(rules[0]["podSelector"]["matchLabels"], self.set["spec"]["template"]["metadata"]["labels"])
 
+    def test_a_job_reaches_one_place_in_the_cluster(self):
+        def inside(place, name):
+            return [way for way in named(self.root, "NetworkPolicy", place)[name]["spec"]["egress"] if any("ipBlock" not in to for to in way["to"])]
+
+        (server,) = inside("cicd", "allowed-runner")
+        self.assertEqual(server["to"], [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform-packages"}},
+                                         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "packages"}}}])  # fmt: skip
+        self.assertEqual(sorted((port["protocol"], port["port"]) for port in server["ports"]), [("TCP", 24816), ("TCP", 24817)])
+        self.assertNotIn("platform-packages", str(inside("platform-runners", "runners")), "the controller needs no packages")
+
     def test_a_runner_is_allowed_and_everything_near_it_is_not(self):
         rule = named(self.root, "ValidatingAdmissionPolicy")["jobs-on-runners.cicd.platform.thecloudgeek.io"]["spec"]
         good = runner_pod(self.set)
