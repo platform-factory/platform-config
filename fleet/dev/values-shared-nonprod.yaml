@@ -22,5 +22,3 @@ packages:
   # The numbers of our GitHub organization, and of the repositories that may publish: runner-check.
   organization: "310706898"
   publishers: ["1519872403"]
-  # Restored from a snapshot on December 31, 2026, as a test. Without this line, the first disk comes back.
-  disk: {name: packages-2, snapshot: before-restore-test}
