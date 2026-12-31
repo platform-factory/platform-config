@@ -18,7 +18,7 @@ runners:
 
 # Our own package server, for jobs on our own runners. See ../packages.
 packages:
-  revision: "5da71b29eaa8cdfd0a9256523de67c489fca8963"
+  revision: "1910575e6583d7029b55586980b1e8f987684824"
   # The numbers of our GitHub organization, and of the repositories that may publish: runner-check.
   organization: "310706898"
   publishers: ["1519872403"]
