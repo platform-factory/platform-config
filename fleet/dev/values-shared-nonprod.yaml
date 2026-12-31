@@ -18,7 +18,9 @@ runners:
 
 # Our own package server, for jobs on our own runners. See ../packages.
 packages:
-  revision: "d3f8a737b657c0da90270d1f8100232ea1c5d529"
+  revision: "5da71b29eaa8cdfd0a9256523de67c489fca8963"
   # The numbers of our GitHub organization, and of the repositories that may publish: runner-check.
   organization: "310706898"
   publishers: ["1519872403"]
+  # Restored from a snapshot on December 31, 2026, as a test. Without this line, the first disk comes back.
+  disk: {name: packages-2, snapshot: before-restore-test}
