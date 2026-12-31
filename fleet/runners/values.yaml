@@ -65,7 +65,7 @@ set:
           image: ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
           command: [/home/runner/run.sh]
           resources:
-            requests: {cpu: 500m, memory: 2Gi, ephemeral-storage: 1Gi}
+            requests: {cpu: 450m, memory: 2Gi, ephemeral-storage: 1Gi}
             limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 10Gi}
           securityContext:
             allowPrivilegeEscalation: false
