@@ -35,7 +35,16 @@ class Packages(unittest.TestCase):
     def test_off_unless_an_environment_asks(self):
         on = {path.name for path in (FLEET / "dev").glob("values*.yaml") if yaml.safe_load(path.read_text()).get("packages")}
         self.assertLessEqual(on, {"values-shared-nonprod.yaml", "values-shared-prod.yaml"})
-        self.assertNotRegex(yaml.safe_dump_all(packages(packages=None)), "platform-packages")
+        ours = [doc for doc in packages(packages=None) if "packages" in (doc["metadata"].get("namespace") or "") + doc["metadata"]["name"]]
+        self.assertEqual(ours, [])
+
+    def test_both_ends_of_the_connection_agree(self):
+        jobs = named(self.root, "NetworkPolicy", "cicd")["allowed-runner"]["spec"]
+        (way,) = [way for way in jobs["egress"] if "platform-packages" in str(way)]
+        self.assertEqual(way["to"][0]["podSelector"]["matchLabels"], self.pod["metadata"]["labels"])
+        server = named(self.root, "NetworkPolicy", "platform-packages")["packages"]["spec"]["ingress"][0]
+        self.assertEqual({port["port"] for port in way["ports"]}, {port["port"] for port in server["ports"]})
+        self.assertEqual(server["from"][0]["podSelector"]["matchLabels"], jobs["podSelector"]["matchLabels"])
 
     def test_the_project_allows_exactly_what_the_chart_needs(self):
         project = named(self.root, "AppProject")["platform-packages"]["spec"]
