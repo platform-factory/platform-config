@@ -273,7 +273,7 @@ The platform controllers render in wave 0 before dependent applications in wave 
 
 ## Shared observability tools
 
-An environment file can also name a commit for Loki, Mimir, Grafana and a collector, under `tools`. Only the shared services environments have the setting, and it is empty. Other environments can send their logs and metrics there instead, through the addresses under `connection` in [values.yaml](dev/values.yaml). None does yet. [Its guide](tools/README.md) explains how to turn one on, let an environment send, upgrade a tool and open Grafana.
+An environment file can also name a commit for the log collector and the receiver, under `tools`. Only the two shared services environments have the setting. Other environments can send their logs and metrics there, each with its own line under `connection` in [values.yaml](dev/values.yaml). [The tools' own page](tools/README.md) says how. Loki, Mimir and Grafana are ordinary services.
 
 ## Container workloads
 
