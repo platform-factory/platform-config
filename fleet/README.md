@@ -422,6 +422,8 @@ AppProjects restrict source, destination, and resource kinds. The admission poli
 
 The [platform checker](checker/) tests the rules in a running cluster and can send alerts. Automatic restore is a separate setting. In a [development drill](checker/README.md#what-we-have-tried), it restored the last passing version in 75 seconds. Production restore remains untested.
 
+For emails about problems that Google finds in a cluster, see [Security alerts](security/).
+
 ## Prove that admission is in effect
 
 The `probe` function in [`readiness.py`](tests/readiness.py) checks a live cluster. It repeats one allowed and one refused object as server-side dry runs until both results hold, so neither object is created.

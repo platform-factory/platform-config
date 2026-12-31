@@ -1,0 +1,26 @@
+{
+  "displayName": "Google found a serious security problem",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "New high or critical finding",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"k8s_cluster\" AND log_id(\"containersecurity.googleapis.com/finding\") AND jsonPayload.state=\"ACTIVE\" AND jsonPayload.severity=(\"SEVERITY_HIGH\" OR \"SEVERITY_CRITICAL\")",
+        "labelExtractors": {
+          "finding": "EXTRACT(jsonPayload.finding)",
+          "object": "EXTRACT(jsonPayload.resourceName)"
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "3600s"
+    },
+    "autoClose": "86400s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Google's own check of this cluster found something new: **${log.extracted_label.finding}**, in `${log.extracted_label.object}`.\n\nA name like GCP-2026-095 is a [security bulletin](https://docs.cloud.google.com/kubernetes-engine/security-bulletins). It says which versions are affected and what to do. Any other name is a setting in one of our own files.\n\nAt most one email an hour. See the others under Security in the Google Kubernetes Engine console."
+  }
+}
