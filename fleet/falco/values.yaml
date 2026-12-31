@@ -26,8 +26,9 @@ falco:
   # On every machine, whatever it is reserved for.
   tolerations:
     - {operator: Exists}
+  # Measured in development: 30m and 70 MB, and more for a few seconds when it starts.
   resources:
-    requests: {cpu: 100m, memory: 256Mi}
+    requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 768Mi}
   # Names the pod behind each event. Google's machines have only containerd.
   collectors:

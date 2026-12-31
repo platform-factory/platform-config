@@ -1,0 +1,27 @@
+{
+  "displayName": "Falco saw something that attackers do",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Any report from Falco",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"platform-falco\" AND resource.labels.container_name=\"falco\" AND jsonPayload.rule:*",
+        "labelExtractors": {
+          "rule": "EXTRACT(jsonPayload.rule)",
+          "namespace": "EXTRACT(jsonPayload.output_fields.\"k8s.ns.name\")",
+          "pod": "EXTRACT(jsonPayload.output_fields.\"k8s.pod.name\")"
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "3600s"
+    },
+    "autoClose": "86400s"
+  },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Falco reported **${log.extracted_label.rule}** in the pod `${log.extracted_label.pod}`, namespace `${log.extracted_label.namespace}`. An empty name means that it happened on the machine itself.\n\nIf you were debugging there, this was probably you. If nobody was, treat it as an attack until you know better.\n\nTo see the command, open this alert's log entry. The email leaves the command out, because it can contain a secret. [Falco](https://github.com/platform-factory/platform-config/tree/main/fleet/falco) says how to read a report, and how to add an exception for something normal.\n\nAt most one email an hour, so look for other reports too."
+  }
+}

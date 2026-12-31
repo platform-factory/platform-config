@@ -8,7 +8,7 @@ An environment has no Falco until [`values.yaml`](../dev/values.yaml) names a co
 
 ## Read the reports
 
-Falco writes one line of JSON for each report to its own log. The platform's log collector and Google both read that log.
+Falco writes one line of JSON for each report to its own log. The platform's log collector and Google both read that log. An [alert](../security/) sends an email for each kind of report.
 
 ```bash
 kubectl -n platform-falco logs daemonset/falco | grep '"rule"'
