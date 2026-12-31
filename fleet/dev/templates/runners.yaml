@@ -74,6 +74,15 @@ spec:
   policyTypes: [Egress]
   egress:
     {{- include "runners.toInternet" . | nindent 4 }}
+    # The package server, the one private address that a job may reach: its lists and uploads, and its files.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: platform-packages}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: packages}
+      ports:
+        - {protocol: TCP, port: 24817}
+        - {protocol: TCP, port: 24816}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
