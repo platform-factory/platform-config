@@ -262,6 +262,7 @@
         "required": ["api"],
         "properties": {
           "trivy": {"$ref": "#/definitions/revision"},
+          "falco": {"$ref": "#/definitions/revision"},
           "api": {
             "type": "string",
             "$comment": "The addresses of the cluster's own API, as in platform-network. Never wider than a /28.",

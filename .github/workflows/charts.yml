@@ -48,6 +48,7 @@ jobs:
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_runners.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_packages.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_trivy.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_falco.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_allowances.py
 
       - name: Check the opt-in private development controllers
@@ -57,6 +58,7 @@ jobs:
           helm lint fleet/runners --set set.githubConfigUrl=https://github.com/example
           helm lint fleet/packages
           helm lint fleet/trivy
+          helm lint fleet/falco
           helm lint fleet/storage --set-json 'platform={"part":"disks","domain":"a","service":"b","allowed":true}'
           HELM=helm python3 fleet/observability/tests/check.py
           python3 -B -m unittest discover -s fleet/tests -p test_telemetry.py
