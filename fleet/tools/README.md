@@ -2,7 +2,7 @@
 
 They bring logs and metrics to the [shared services environments](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0038-two-shared-services-environments.md). [ADR-0039](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0039-observability-tools.md) says why it looks like this, and [ADR-0040](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0040-private-connection-to-shared-prod.md) how other environments send to it.
 
-**In use in the two shared environments since 31 December 2026.** `development` was the first to send to `shared-prod`.
+**In use since 31 December 2026.** Both shared environments store their own data. `development`, `staging` and `production` send theirs to `shared-prod`.
 
 | Tool | What it does | Where its data is |
 |---|---|---|
@@ -66,6 +66,7 @@ To go back, name the earlier commit. Read the tool's release notes first: some v
 ## Limits
 
 - **Collectors keep trying for about five minutes** when Loki, Mimir or the receiver is away. Then they drop the one request they were sending, at most 1 MB, and go on with the next. Lines they have not read yet wait in their files on the machine, until Kubernetes replaces those files.
+- **A collector pod that replaces another says "Dropping data" at first.** It reads every file from the start again, and Loki refuses lines that are an hour older than the newest it has. Normally the earlier pod has already sent those. A line it never sent is missing from Loki, and so is anything dropped for another reason.
 - **Loki and Mimir believe the environment name on each request.** Network rules let only Grafana, the collector and the receiver connect.
 - **If the receiver starts while Google's page with the public keys is away, it refuses everybody.** Senders do not try again after a refusal, so what they send in that time is lost. It accepts them again by itself when the page is back.
 - **The receiver knows the cluster, not the program.** Any program in `development` that reaches the private address can send as `development`, but never as another environment. The domains' network rules keep our services away from that address.
