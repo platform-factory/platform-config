@@ -9,5 +9,5 @@ allowances:
     grafana: {disk: true}
 # The commit of this repository that runs the collector and the receiver. See ../tools.
 tools:
-  collector: "378736e4302807264d4c7608fcd102d448591347"
+  collector: "672a0b742aa6f4a21e8c118a6fbf9d4c05563658"
   receiver: "378736e4302807264d4c7608fcd102d448591347"
