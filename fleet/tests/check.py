@@ -241,6 +241,8 @@ def registration(name, profile, repository_id, domain="orders"):
 
 
 POLICIES = ("deployments", "services", "jobs", "cronjobs")
+# Every cluster has this rule, with or without domains. See garbage-collector.yaml.
+COLLECTOR = "deny-garbage-collector-proxy"
 
 
 def policy_names(*domains):
@@ -354,10 +356,12 @@ class Placements(unittest.TestCase):
             self.assertEqual(spec["sourceRepos"][0], apps[key]["source"]["repoURL"])
             self.assertEqual(spec["destinations"], [apps[key]["destination"]])
             self.assertEqual(apps[key]["destination"]["namespace"], key.split("-")[0])
-        expected = policy_names("orders", "payments")
+        expected = policy_names("orders", "payments") | {COLLECTOR}
         self.assertEqual(names(root, "ValidatingAdmissionPolicy"), expected)
         self.assertEqual(names(root, "ValidatingAdmissionPolicyBinding"), expected)
         for policy in select(root, "ValidatingAdmissionPolicy"):
+            if policy["metadata"]["name"] == COLLECTOR:
+                continue
             kind, domain = policy["metadata"]["name"].split(".")[:2]
             text = str(policy["spec"])
             # Another domain's Applications must never satisfy this domain's rule.
@@ -425,7 +429,7 @@ class Fleet(unittest.TestCase):
         self.assertIn("reserved namespace observability", message)
 
     def test_empty_root(self):
-        self.assertEqual(render({}), [])
+        self.assertEqual({obj["metadata"]["name"] for obj in render({})}, {COLLECTOR})
         # Placement comes from management. A default here would reach every fork.
         defaults = yaml.safe_load((CHART / "values.yaml").read_text())
         self.assertEqual(
@@ -455,8 +459,8 @@ class Fleet(unittest.TestCase):
                 "Namespace": 1,
                 "ResourceQuota": 1,
                 "NetworkPolicy": 2,
-                "ValidatingAdmissionPolicy": 4,
-                "ValidatingAdmissionPolicyBinding": 4,
+                "ValidatingAdmissionPolicy": 5,
+                "ValidatingAdmissionPolicyBinding": 5,
                 "AppProject": 1,
                 "ApplicationSet": 1,
             },
@@ -514,7 +518,7 @@ class Fleet(unittest.TestCase):
         self.assertEqual(len(select(objects, "Namespace")), 2)
         self.assertEqual(
             names(objects, "ValidatingAdmissionPolicyBinding"),
-            policy_names("orders", "customers"),
+            policy_names("orders", "customers") | {COLLECTOR},
         )
 
     def test_service_identity_and_admission(self):
@@ -529,8 +533,13 @@ class Fleet(unittest.TestCase):
         policies = {
             p["metadata"]["name"]: p["spec"]
             for p in select(root, "ValidatingAdmissionPolicy")
+            if p["metadata"]["name"] != COLLECTOR
         }
-        bindings = select(root, "ValidatingAdmissionPolicyBinding")
+        bindings = [
+            b
+            for b in select(root, "ValidatingAdmissionPolicyBinding")
+            if b["metadata"]["name"] != COLLECTOR
+        ]
         self.assertEqual(policies.keys(), policy_names("orders"))
         self.assertEqual({b["spec"]["policyName"] for b in bindings}, policies.keys())
         for binding in bindings:

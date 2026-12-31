@@ -341,6 +341,8 @@ The installer and child root must leave pruning turned off. A change that remove
 
 With multiple services registered, never move a cluster's pin back to a commit from before it read `platform-apps`. That commit's list and rules know only Hello World.
 
+Every cluster also gets [a rule for Kubernetes' garbage collector](dev/templates/garbage-collector.yaml), the program that deletes what belongs to a deleted object. The rule is Google's workaround for [GCP-2026-095](https://docs.cloud.google.com/kubernetes-engine/security-bulletins#gcp-2026-095). Remove it when every control plane has a version that the bulletin lists as fixed.
+
 This chart doesn't install a service mesh or database. The domain baseline permits only infrastructure egress. The [machine collector](#shared-observability-tools) runs separately from the [optional application telemetry gateway](observability/). Keep additional write grants out of application namespaces.
 
 ## Private traffic tests
