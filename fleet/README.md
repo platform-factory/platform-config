@@ -230,6 +230,10 @@ controllers:
 
 The platform controllers render in wave 0 before dependent applications in wave 1. The nested sealing chart grants access only in its own and approved domain namespaces. Even an empty list permits controller initialization. A reviewed child Application health customization must check revision, sync and readiness. Removal retains existing objects, so retirement includes an explicit inventory and withdrawal of any residual permissions. Protected telemetry is separately configured in [the Collector guide](observability/#protected-telemetry).
 
+## Shared observability tools
+
+An environment file can also name a commit for Loki, Mimir, Grafana and a collector, under `tools`. Only the shared services environments have the setting, and it is empty. [Its guide](tools/README.md) explains how to turn one on, upgrade it and open Grafana.
+
 ## Container workloads
 
 Each approved domain can hold many services. The file name is the service, and also its repository and its image. A service cannot be called `default` or like its domain. Each workload has its own Kubernetes service account, with the workload's name in the cluster. `<domain>-<name in the cluster>` has at most 53 characters. The [platform-apps](https://github.com/platform-factory/platform-apps) check refuses a name or repository ID used twice, except that a retired file frees its repository. The cluster does not check the ID. Each workload's `profile` picks one of these.

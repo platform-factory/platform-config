@@ -1,0 +1,66 @@
+{{- if eq .Values.tool "collector" }}
+{{- $config := tpl (.Files.Get "files/collector.yaml") . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: collector
+data:
+  collector.yaml: |
+    {{- $config | trim | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: collector
+  labels: {app.kubernetes.io/name: collector}
+spec:
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: collector}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: collector}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      # Made by fleet/dev, with the one permission it has: read this cluster's usage numbers.
+      serviceAccountName: collector
+      enableServiceLinks: false
+      # On every machine, whatever it is reserved for.
+      tolerations:
+        - {operator: Exists}
+      securityContext:
+        # The log files belong to root. Without any capability, root here can read them and little else.
+        runAsUser: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: collector
+          image: {{ .Values.images.collector }}
+          args: ["--config=/config/collector.yaml"]
+          env:
+            - {name: GOMEMLIMIT, value: 200MiB}
+            - {name: NODE_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+          ports:
+            - {name: health, containerPort: 13133}
+          readinessProbe:
+            httpGet: {path: /, port: health}
+          livenessProbe:
+            httpGet: {path: /, port: health}
+            initialDelaySeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          {{- include "tools.container" . | nindent 10 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: logs, mountPath: /var/log/pods, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: collector}
+        - name: data
+          emptyDir: {}
+        - name: logs
+          hostPath: {path: /var/log/pods, type: Directory}
+{{- end }}

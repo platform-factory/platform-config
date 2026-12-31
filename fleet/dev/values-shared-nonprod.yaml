@@ -1,2 +1,4 @@
 releaseEnvironment: shared-nonprod
 controllerRevision: ""
+# The commit of this repository that runs each shared tool. See fleet/tools. None is on yet.
+tools: {}

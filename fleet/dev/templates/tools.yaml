@@ -1,0 +1,269 @@
+{{- /*
+The shared observability tools. Only a values file that sets "tools" gets any of this: each tool's name,
+and the commit of this repository whose fleet/tools chart runs it. Each tool has its own commit, so one
+can be upgraded or put back without touching the others.
+
+Loki, Mimir and Grafana run in the observe domain. The collector reads files on the machines, which no
+domain may do, so it has a namespace of its own and a rule that allows that one folder.
+*/ -}}
+{{- with .Values.tools }}
+{{- $env := $.Values.environment }}
+{{- $observe := dict }}
+{{- range $.Values.approvedDomains }}{{ if eq .name "observe" }}{{ $observe = . }}{{ end }}{{ end }}
+{{- if not $observe }}{{ fail "tools need the observe domain" }}{{ end }}
+{{- $names := list }}
+{{- range $tool, $revision := . }}
+  {{- if ne $tool "collector" }}{{ $names = append $names $tool }}{{ end }}
+{{- end }}
+{{- range $tool, $revision := . }}
+{{- $collector := eq $tool "collector" }}
+{{- $app := printf "%s-%s" (ternary "platform" "observe" $collector) $tool }}
+{{- $namespace := ternary "platform-collector" "observe" $collector }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: {{ $namespace }}
+      server: https://kubernetes.default.svc
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    {{- if $collector }}
+    - {group: apps, kind: DaemonSet}
+    {{- else }}
+    - {group: "", kind: ServiceAccount}
+    - {group: "", kind: Service}
+    - {group: apps, kind: StatefulSet}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+    {{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: {{ $app }}
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ $revision | quote }}
+    path: fleet/tools
+    helm:
+      valuesObject:
+        tool: {{ $tool }}
+        environment: {{ $env }}
+        {{- if has $tool (list "loki" "mimir") }}
+        bucket: {{ $observe.projectId }}-{{ $tool }}
+        {{- end }}
+        {{- if eq $tool "grafana" }}
+        senders: [{{ $env }}]
+        {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $namespace }}
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+{{- end }}
+{{- if $names }}
+---
+# The domain's other rules allow only our own services, as Deployments. This is the one way in for a tool.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: statefulsets.observe.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["statefulsets"]
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+  validations:
+    - expression: >-
+        object.metadata.name in {{ $names | toJson }} &&
+        variables.pod.serviceAccountName == object.metadata.name &&
+        variables.pod.containers.size() == 1 &&
+        (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+        variables.pod.containers[0].image.startsWith("docker.io/grafana/" + object.metadata.name + ":") &&
+        variables.pod.containers[0].image.matches("^[^@]+@sha256:[0-9a-f]{64}$")
+      message: Only the approved tools run here, each as itself and from its own exact image.
+    - expression: >-
+        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+        variables.pod.volumes.all(v, has(v.configMap) || has(v.emptyDir)) &&
+        (!has(variables.pod.containers[0].envFrom) || variables.pod.containers[0].envFrom.size() == 0) &&
+        (!has(variables.pod.containers[0].env) || variables.pod.containers[0].env.all(e, !has(e.valueFrom)))
+      message: A tool gets its settings, scratch space and its own disk. No secrets and no cluster access.
+    - expression: >-
+        {{- include "fleet.ownApplication" "observe" | nindent 8 }}
+      message: Only this tool's own Argo CD Application may create or change it.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: statefulsets.observe.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: statefulsets.observe.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: observe
+{{- end }}
+{{- if hasKey . "collector" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-collector
+  labels:
+    platform.thecloudgeek.io/environment: {{ $env }}
+    # Kubernetes has no level between "no machine folders" and "anything". The rule below is the real limit.
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector
+  namespace: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [nodes/stats]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: platform-collector}
+subjects:
+  - {kind: ServiceAccount, name: collector, namespace: platform-collector}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: collector
+  namespace: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchExpressions:
+              - {key: k8s-app, operator: In, values: [kube-dns, node-local-dns]}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observe}
+          podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [loki, mimir]}
+      ports:
+        - {protocol: TCP, port: 3100}
+        - {protocol: TCP, port: 8080}
+    # The machine's own agent. A rule with an address would not match a machine on every kind of cluster network.
+    - ports:
+        - {protocol: TCP, port: 10250}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.collector.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        variables.pod.serviceAccountName == "collector" &&
+        variables.pod.containers.size() == 1 &&
+        (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+        (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+        variables.pod.containers[0].image.startsWith("ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:") &&
+        variables.pod.containers[0].image.matches("^[^@]+@sha256:[0-9a-f]{64}$")
+      message: Only the collector runs here, from its own exact image.
+    - expression: >-
+        (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
+        (!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+        (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        variables.pod.containers.all(c, has(c.securityContext) &&
+          (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+          has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+          has(c.securityContext.capabilities) && !has(c.securityContext.capabilities.add) &&
+          has(c.securityContext.capabilities.drop) && "ALL" in c.securityContext.capabilities.drop)
+      message: The collector gets no special rights on the machine.
+    - expression: >-
+        variables.pod.volumes.all(v, has(v.configMap) || has(v.emptyDir) || has(v.projected) ||
+          (has(v.hostPath) && v.hostPath.path == "/var/log/pods" &&
+            variables.pod.containers.all(c, c.volumeMounts.all(m, m.name != v.name || (has(m.readOnly) && m.readOnly)))))
+      message: The only machine folder is /var/log/pods, and only for reading.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.collector.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.collector.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-collector
+{{- end }}
+{{- end }}

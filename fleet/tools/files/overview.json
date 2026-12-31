@@ -1,0 +1,138 @@
+{
+ "uid": "overview",
+ "title": "What is running",
+ "schemaVersion": 41,
+ "refresh": "1m",
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "metrics",
+    "label": "Metrics",
+    "type": "datasource",
+    "query": "prometheus"
+   },
+   {
+    "name": "logs",
+    "label": "Logs",
+    "type": "datasource",
+    "query": "loki"
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "title": "Memory by namespace",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${metrics}"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 0,
+    "y": 0
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${metrics}"
+     },
+     "expr": "sum by (k8s_namespace_name) (k8s_pod_memory_working_set)",
+     "legendFormat": "{{k8s_namespace_name}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 2,
+   "title": "CPU by namespace",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "${metrics}"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 12,
+    "y": 0
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "${metrics}"
+     },
+     "expr": "sum by (k8s_namespace_name) (k8s_pod_cpu_usage)",
+     "legendFormat": "{{k8s_namespace_name}}"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "Log lines by namespace",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "${logs}"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 24,
+    "x": 0,
+    "y": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${logs}"
+     },
+     "expr": "sum by (k8s_namespace_name) (count_over_time({k8s_namespace_name=~\".+\"} [$__auto]))",
+     "legendFormat": "{{k8s_namespace_name}}"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "Lines that mention an error",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "${logs}"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 24,
+    "x": 0,
+    "y": 18
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "${logs}"
+     },
+     "expr": "{k8s_namespace_name=~\".+\"} |~ \"(?i)error\"",
+     "legendFormat": ""
+    }
+   ]
+  }
+ ]
+}

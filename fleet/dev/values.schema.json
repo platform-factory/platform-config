@@ -207,6 +207,16 @@
       "type": "string",
       "pattern": "^(ghcr[.]io/[a-z0-9-]+|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+)$"
     },
-    "serviceRevision": {"$ref": "#/definitions/revision"}
+    "serviceRevision": {"$ref": "#/definitions/revision"},
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "loki": {"$ref": "#/definitions/revision"},
+        "mimir": {"$ref": "#/definitions/revision"},
+        "grafana": {"$ref": "#/definitions/revision"},
+        "collector": {"$ref": "#/definitions/revision"}
+      }
+    }
   }
 }

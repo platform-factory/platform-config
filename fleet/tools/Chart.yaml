@@ -1,0 +1,5 @@
+apiVersion: v2
+name: tools
+description: One shared observability tool, for the shared services environments
+type: application
+version: 0.1.0

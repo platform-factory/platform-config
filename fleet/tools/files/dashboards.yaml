@@ -1,0 +1,4 @@
+apiVersion: 1
+providers:
+  - name: platform
+    options: {path: /config/json}

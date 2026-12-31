@@ -14,6 +14,10 @@ there stay until a person removes them: see "Stop a service" in platform-apps.
 {{- if or (eq $p.name "default") (eq $p.name $p.domain) }}
 {{- fail "a service cannot be named default or like its domain" }}
 {{- end }}
+{{- /* It would get the tool's identity, and with it the tool's stored data. See fleet/tools. */}}
+{{- if and (eq $p.domain "observe") (has $p.name (list "loki" "mimir" "grafana")) }}
+{{- fail (printf "%s is a shared tool, so no service can have its name" $p.name) }}
+{{- end }}
 {{- /* A list, because Helm would merge a map with one written in the file. */}}
 {{- $paths := dict }}
 {{- range $p.paths }}

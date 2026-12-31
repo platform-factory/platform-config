@@ -44,10 +44,12 @@ jobs:
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p 'test_*access.py'
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_checker.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_tools.py
 
       - name: Check the opt-in private development controllers
         run: |
           helm lint fleet/observability
+          helm lint fleet/tools
           HELM=helm python3 fleet/observability/tests/check.py
           python3 -B -m unittest discover -s fleet/tests -p test_telemetry.py
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/sealed-secrets.tgz" https://github.com/bitnami/sealed-secrets/releases/download/helm-v2.22.0/sealed-secrets-2.22.0.tgz

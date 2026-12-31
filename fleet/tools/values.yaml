@@ -1,0 +1,13 @@
+# fleet/dev/templates/tools.yaml sets the first five for each tool. Nothing renders without them.
+tool: ""          # loki, mimir, grafana or collector
+environment: ""
+bucket: ""        # loki and mimir
+senders: []       # grafana: the environments whose logs and metrics it shows
+retentionDays: 30
+# To upgrade a tool, change its line here and merge. Then name that commit in values-shared-nonprod.yaml,
+# and in values-shared-prod.yaml after it has worked there.
+images:
+  loki: docker.io/grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+  mimir: docker.io/grafana/mimir:3.2.8@sha256:4844fa59220be9f433bad70593460dd1051fbd2496397cc3ad8b1844fbff5d29
+  grafana: docker.io/grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+  collector: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.167.0@sha256:53f16a8cca602d54c74f5f54da68911ee3a18c04a7ad3be7ef8ec5877c50fa51

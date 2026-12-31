@@ -1,0 +1,34 @@
+# Reads this machine's container logs and usage numbers, and sends both to the shared stores.
+extensions:
+  health_check: {endpoint: "${env:POD_IP}:13133"}
+  file_storage: {directory: /data}
+receivers:
+  filelog:
+    include: [/var/log/pods/*/*/*.log]
+    exclude: [/var/log/pods/platform-collector_*/*/*.log]  # Its own errors would feed themselves.
+    start_at: beginning
+    include_file_path: true
+    storage: file_storage  # Where it stopped reading. Survives a crash, not a new pod.
+    operators:
+      - type: container  # Finds the namespace, pod and container in the file's path.
+  kubeletstats:
+    collection_interval: 60s
+    auth_type: serviceAccount
+    endpoint: https://${env:NODE_IP}:10250
+    insecure_skip_verify: true  # The machine's own agent, whose certificate carries no address we can check.
+    metric_groups: [node, pod, container]
+processors:
+  memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
+  batch: {}
+exporters:
+  otlphttp/logs:
+    endpoint: http://loki.observe.svc.cluster.local:3100/otlp
+    headers: {X-Scope-OrgID: {{ .Values.environment }}}
+  otlphttp/metrics:
+    endpoint: http://mimir.observe.svc.cluster.local:8080/otlp
+    headers: {X-Scope-OrgID: {{ .Values.environment }}}
+service:
+  extensions: [health_check, file_storage]
+  pipelines:
+    logs: {receivers: [filelog], processors: [memory_limiter, batch], exporters: [otlphttp/logs]}
+    metrics: {receivers: [kubeletstats], processors: [memory_limiter, batch], exporters: [otlphttp/metrics]}
