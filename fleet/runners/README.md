@@ -33,7 +33,7 @@ A job can do the following:
 A job can't do the following:
 
 - Build a container image, or use `container:`, `services:`, or an action that runs in Docker. Docker needs rights over the whole machine, and the `cicd` domain refuses them.
-- Reach a private address, such as the cluster's API, Loki, or Grafana.
+- Reach a private address, such as Loki, Grafana, or the private address of the cluster's API. The API also has a public name. A job can connect to it, but has no permission there.
 - Use Google Cloud. Its identity has no permissions.
 
 One job runs at a time in each environment. The next one waits.
@@ -47,7 +47,7 @@ An organization owner does the following:
 1. In the organization's settings, go to **Actions** > **Runner groups**, and select the environment's group.
 2. Add the repository to the group's list. Leave **Allow public repositories** off.
 
-If someone makes a listed repository public later, the group refuses it.
+Before you make a listed repository public, remove it from the list.
 
 ## Turn the runners on
 
@@ -84,10 +84,16 @@ If someone makes a listed repository public later, the group refuses it.
 
 ## Who can read the App's key
 
-With the key, a program can add and remove the organization's runners. It can't read code. The key is only in the `github-app` Secret, and the following rules keep it from jobs:
+Treat the key like an administrator's password. A program that has it can do the following:
+
+- Add and remove the organization's runners.
+- Change the runner groups, including which repositories they list and whether they allow public ones.
+- Add a runner of its own to a group, and receive the listed repositories' jobs, with their code and secrets.
+
+The key is in two Secrets: `github-app` in `cicd`, and the listener's settings in `platform-runners`, where the controller copies it. The following rules keep it from jobs:
 
 - A runner has no token for the cluster, so it can't ask for a Secret.
-- The cluster refuses a pod in `cicd` that names any Secret except the pod's own registration, which works for one runner.
+- The cluster refuses a pod in `cicd` that uses any Secret except one with the pod's own name, which holds the registration for one runner. It also refuses a pod named `github-app`.
 - The controller and the listener run in a namespace of their own, where only their image can run.
 
 The controller can read every Secret in `cicd`, so keep no others there.

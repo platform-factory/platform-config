@@ -52,6 +52,7 @@ jobs:
         run: |
           helm lint fleet/observability
           helm lint fleet/tools
+          helm lint fleet/runners --set set.githubConfigUrl=https://github.com/example
           helm lint fleet/storage --set-json 'platform={"part":"disks","domain":"a","service":"b","allowed":true}'
           HELM=helm python3 fleet/observability/tests/check.py
           python3 -B -m unittest discover -s fleet/tests -p test_telemetry.py

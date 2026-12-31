@@ -99,6 +99,7 @@ spec:
       message: Only GitHub's runner runs here, from an exact image and without rights in the cluster.
     # Its own registration is a Secret with the pod's name. It is good for one runner.
     - expression: >-
+        object.metadata.name != "github-app" && !has(variables.pod.imagePullSecrets) &&
         variables.pod.containers.all(c, !has(c.envFrom) &&
           (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) ||
             e.valueFrom.secretKeyRef.name == object.metadata.name)))

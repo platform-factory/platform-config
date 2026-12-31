@@ -120,6 +120,8 @@ class Runners(unittest.TestCase):
             "the App's key": key,
             "the App's key, all at once": key_from,
             "the App's key as a file": lambda pod: mount(pod, secret={"secretName": "github-app"}),
+            "a pod with the key's name": lambda pod: (pod["metadata"].update(name="github-app"), key(pod)),
+            "the App's key to fetch an image": lambda pod: pod["spec"].update(imagePullSecrets=[{"name": "github-app"}]),
             "a token for the cluster": lambda pod: mount(pod, projected={"sources": [{"serviceAccountToken": {"path": "token"}}]}),
             "a folder of the machine": lambda pod: mount(pod, hostPath={"path": "/"}),
             "another image": lambda pod: pod["spec"]["containers"][0].update(image="docker.io/library/busybox@sha256:" + "1" * 64),
