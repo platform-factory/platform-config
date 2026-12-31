@@ -33,6 +33,7 @@
       "type": "object",
       "required": ["domain", "name", "environment", "folder", "gitOwner", "projectId", "registry"],
       "additionalProperties": false,
+      "dependencies": {"disks": ["revision"]},
       "properties": {
         "domain": {"$ref": "#/definitions/name"},
         "name": {"$ref": "#/definitions/name"},
@@ -55,6 +56,12 @@
             }
           }
         },
+        "disks": {
+          "$comment": "The services that may have a disk, as domain/service.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$"}
+        },
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
         "gitOwner": {"type": "string", "maxLength": 39, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
         "projectId": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"},
         "registry": {"type": "string", "pattern": "^[a-z0-9.-]+(/[a-z0-9-]+)+$"}

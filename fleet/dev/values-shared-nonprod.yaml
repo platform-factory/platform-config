@@ -1,0 +1,11 @@
+releaseEnvironment: shared-nonprod
+controllerRevision: ""
+# What a service may have beyond the standard. It still asks for its disk and bucket in its own repository.
+# "callers" are the only workloads that may connect to it. See "Disks and buckets" in ../README.md.
+allowances:
+  observe:
+    loki: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector]}
+    mimir: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector]}
+    grafana: {disk: true}
+# The commit of this repository that runs the collector. See ../tools. None is on yet.
+tools: {}

@@ -1,0 +1,11 @@
+# fleet/dev/templates/tools.yaml sets everything down to accepts. Nothing renders without a tool.
+tool: ""          # collector or receiver
+environment: ""
+sendTo: {}        # collector: the receiver's url, name and certificate. Empty means the stores in its own cluster
+name: ""          # receiver: what its certificate says, and whom a sender's token must be meant for
+range: ""         # receiver: the addresses senders appear to come from
+accepts: []       # receiver: each sender's environment, port, and the address of its cluster's public keys
+# To upgrade, change this line and merge. Then name that commit in values-shared-nonprod.yaml,
+# and in values-shared-prod.yaml after it has worked there.
+images:
+  collector: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-k8s:0.167.0@sha256:53f16a8cca602d54c74f5f54da68911ee3a18c04a7ad3be7ef8ec5877c50fa51

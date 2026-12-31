@@ -11,6 +11,12 @@ are read. The chart itself stays at the reviewed commit in serviceRevision.
 {{- range $name, $stages := .Values.paths }}
   {{- $paths = append $paths (dict "name" $name "stages" $stages) }}
 {{- end }}
+{{- $disks := list }}
+{{- range $domain := .Values.approvedDomains }}
+  {{- range include "fleet.disks" (dict "root" $ "domain" $domain.name) | fromJsonArray }}
+    {{- $disks = append $disks (printf "%s/%s" $domain.name .) }}
+  {{- end }}
+{{- end }}
 ---
 # Powerful: it can create Applications. Only the chart at the pinned commit
 # renders into it, and a platform-apps file reaches that chart as plain values.
@@ -93,6 +99,10 @@ spec:
                 projectId: {{ .Values.platformProjectId }}
                 registry: {{ .Values.workloadRegistry }}
                 paths: {{ $paths | toJson }}
+                {{- if $disks }}
+                disks: {{ $disks | toJson }}
+                revision: {{ .Values.serviceRevision | quote }}
+                {{- end }}
         - repoURL: {{ $github }}/platform-apps.git
           targetRevision: main
           ref: apps

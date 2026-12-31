@@ -1,0 +1,10 @@
+# Two halves. The service's repository gives the first, in resources/<folder>/storage.yaml.
+# The platform gives the second and wins. There are no defaults: a request says everything.
+#
+# disks:
+#   checkout: 10Gi          # workload: size
+# bucket:
+#   checkout: read-write    # workload: read, write, read-write or read-write-delete
+#
+# platform:
+#   part: disks             # disks, in the service's own cluster, or bucket, on management

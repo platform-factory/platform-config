@@ -44,6 +44,77 @@ there stay until a person removes them: see "Stop a service" in platform-apps.
     {{- include "service.workload" $values }}
   {{- end }}
 {{- end }}
+{{- if and (has $p.environment $stages) (has (printf "%s/%s" $p.domain $p.name) ($p.disks | default list)) }}
+  {{- include "service.disks" $ }}
+{{- end }}
+{{- define "service.disks" }}
+{{- $p := .Values.platform }}
+{{- $app := printf "pf-disks-%s-%s" $p.domain $p.name }}
+{{- $config := printf "https://github.com/%s/platform-config.git" $p.gitOwner }}
+{{- $repo := printf "https://github.com/%s/%s" $p.gitOwner $p.name }}
+---
+# The service's repository says which disks it wants. The platform's chart makes them, and only them.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - {{ $config | quote }}
+    - {{ $repo | quote }}
+  destinations:
+    - namespace: {{ $p.domain | quote }}
+      server: https://kubernetes.default.svc
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: "", kind: PersistentVolumeClaim}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # A disk is made when its pod starts, so nothing may wait for this to be healthy.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: {{ $app }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $p.domain | quote }}
+  sources:
+    - repoURL: {{ $config | quote }}
+      targetRevision: {{ $p.revision | quote }}
+      path: fleet/storage
+      helm:
+        releaseName: disks
+        valueFiles:
+          - {{ printf "$service/resources/%s/storage.yaml" $p.folder }}
+        # These win over anything written in the file.
+        valuesObject:
+          platform:
+            part: disks
+            domain: {{ $p.domain | quote }}
+            service: {{ $p.name | quote }}
+            allowed: true
+    - repoURL: {{ $repo | quote }}
+      targetRevision: main
+      ref: service
+  syncPolicy:
+    # No prune, so taking a disk out of the file leaves the disk alone.
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+{{- end }}
 {{- define "service.workload" }}
 {{- $p := .root.Values.platform }}
 {{- $repo := printf "https://github.com/%s/%s" $p.gitOwner $p.name }}

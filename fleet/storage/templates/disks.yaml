@@ -1,0 +1,25 @@
+{{- $p := .Values.platform }}
+{{- if eq $p.part "disks" }}
+{{- if and .Values.disks (not $p.allowed) }}
+{{- fail (printf "%s/%s asks for a disk, and allowances does not give it one" $p.domain $p.service) }}
+{{- end }}
+{{- range $workload, $size := .Values.disks }}
+---
+# The workload's own disk. It has the workload's name, and the cluster's rules let no other workload mount it.
+# Nothing here ever deletes it. A disk can grow, never shrink.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "storage.workload" (dict "service" $p.service "workload" $workload) }}
+  namespace: {{ $p.domain | quote }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  storageClassName: kept
+  # One pod at a time, enforced by Kubernetes.
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests:
+      storage: {{ $size }}
+{{- end }}
+{{- end }}

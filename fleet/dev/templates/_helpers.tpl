@@ -137,3 +137,12 @@ object.metadata.annotations["argocd.argoproj.io/tracking-id"].startsWith("{{ . }
       (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
   message: The stateless pilot does not mount credentials or load values from sibling resources.
 {{- end -}}
+
+{{/* The services of one domain that may have a disk, as a JSON list. */}}
+{{- define "fleet.disks" -}}
+{{- $names := list -}}
+{{- range $name, $may := get (.root.Values.allowances | default dict) .domain | default dict -}}
+  {{- if $may.disk }}{{ $names = append $names $name }}{{ end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end -}}

@@ -13,11 +13,14 @@ environments:
   development: {folder: dev, production: false}
   staging: {folder: staging, production: false}
   production: {folder: prod, production: true}
+  shared-nonprod: {folder: sharednp, production: false}
+  shared-prod: {folder: sharedprd, production: true}
 # The ways a release may move through them, in order. A service's file in
 # platform-apps names one. Services rely on a published version, so never change or
 # remove it. Add the next number instead.
 paths:
   reference@1: [development, staging, production]
+  shared@1: [shared-nonprod, shared-prod]
 # The services themselves are listed in platform-apps. These two lines are the
 # platform's half. In a fork, use your own registry and commit.
 #
@@ -26,3 +29,16 @@ workloadRegistry: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads
 # The commit of this repository whose fleet/service chart renders each service.
 # Merge a change to that chart first, then name its commit here.
 serviceRevision: "ce924370c693ba9809a0b1b1914a1d35e21751dc"
+# The private way for environments to send their logs and metrics to one receiver. An
+# environment sends once its line names a commit of this repository as its collector, so
+# each is switched on by itself. None is on yet. platform-network has the same addresses.
+# "certificate" is the receiver's public one. See ../tools/README.md.
+connection:
+  receiver: shared-prod
+  region: us-central1
+  range: 10.163.0.0/24
+  certificate: ""
+  senders:
+    development: {address: 10.120.0.250, port: 4401, collector: ""}
+    staging: {address: 10.130.0.250, port: 4402, collector: ""}
+    production: {address: 10.140.0.250, port: 4403, collector: ""}

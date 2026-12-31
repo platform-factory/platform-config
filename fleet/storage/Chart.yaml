@@ -1,0 +1,5 @@
+apiVersion: v2
+name: storage
+description: Turns a service's storage request into its disks, or into its bucket.
+type: application
+version: 0.1.0

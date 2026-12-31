@@ -1,0 +1,313 @@
+{{- /*
+The two platform programs that move logs and metrics. An environment gets one only by naming a commit of
+this repository, whose fleet/tools chart runs it. Each has its own commit, so one can be upgraded or put
+back without touching the other.
+
+An environment either stores or sends. One that stores names them under "tools", next to Loki, Mimir and
+Grafana, which are ordinary services in the observe domain. One that sends has a line under "connection",
+and gets only a collector, which sends everything to the receiver there.
+
+The collector reads files on the machines and the receiver has a private address, which no service may do.
+Each has a namespace of its own and a rule that allows only that.
+*/ -}}
+{{- $env := .Values.environment }}
+{{- $tools := deepCopy (.Values.tools | default dict) }}
+{{- $link := .Values.connection | default dict }}
+{{- $senders := $link.senders | default dict }}
+{{- $receiver := printf "receiver.%s" $link.receiver }}
+{{- $sendTo := dict }}
+{{- $accepts := list }}
+{{- $sender := get $senders $env | default dict }}
+{{- if $sender.collector }}
+  {{- if $tools }}{{ fail "tools and connection: an environment either stores or sends" }}{{ end }}
+  {{- if not $link.certificate }}{{ fail "connection needs the receiver's certificate before anyone can send" }}{{ end }}
+  {{- $sendTo = dict "url" (printf "https://%s:%d" $sender.address (int $sender.port)) "name" $receiver "certificate" $link.certificate }}
+  {{- $_ := set $tools "collector" $sender.collector }}
+{{- end }}
+{{- if hasKey $tools "receiver" }}
+  {{- if ne $env $link.receiver }}{{ fail (printf "tools: connection names %s as the receiver" $link.receiver) }}{{ end }}
+  {{- $prefix := trimSuffix (printf "-%s-platform" (include "fleet.overlay" .)) .Values.platformProjectId }}
+  {{- range $name := keys $senders | sortAlpha }}
+    {{- $folder := (get $.Values.environments $name | default dict).folder }}
+    {{- if or (not $folder) (eq $name $env) }}{{ fail (printf "connection: %s cannot send" $name) }}{{ end }}
+    {{- /* Google signs and publishes the identity of every cluster under this address. */}}
+    {{- $cluster := printf "https://container.googleapis.com/v1/projects/%s-%s-platform/locations/%s/clusters/%s-primary" $prefix $folder $link.region $folder }}
+    {{- $accepts = append $accepts (dict "environment" $name "port" (int (get $senders $name).port) "cluster" $cluster) }}
+  {{- end }}
+{{- end }}
+{{- with $tools }}
+{{- $observe := dict }}
+{{- range $.Values.approvedDomains }}{{ if eq .name "observe" }}{{ $observe = . }}{{ end }}{{ end }}
+{{- if not (or $observe $sendTo) }}{{ fail "tools need the observe domain" }}{{ end }}
+{{- range $tool, $revision := . }}
+{{- $app := printf "platform-%s" $tool }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: {{ $app }}
+      server: https://kubernetes.default.svc
+  clusterResourceBlacklist:
+    - {group: "*", kind: "*"}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    {{- if eq $tool "collector" }}
+    - {group: apps, kind: DaemonSet}
+    {{- else }}
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}
+    {{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $app }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: {{ $app }}
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ $revision | quote }}
+    path: fleet/tools
+    helm:
+      valuesObject:
+        tool: {{ $tool }}
+        environment: {{ $env }}
+        {{- if and $sendTo (eq $tool "collector") }}
+        sendTo: {{ $sendTo | toJson }}
+        {{- end }}
+        {{- if eq $tool "receiver" }}
+        name: {{ $receiver }}
+        range: {{ $link.range }}
+        accepts: {{ $accepts | toJson }}
+        {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $app }}
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+{{- end }}
+{{- if hasKey . "collector" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-collector
+  labels:
+    platform.thecloudgeek.io/environment: {{ $env }}
+    # Kubernetes has no level between "no machine folders" and "anything". The rule below is the real limit.
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: collector
+  namespace: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [nodes/stats]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: platform-collector}
+subjects:
+  - {kind: ServiceAccount, name: collector, namespace: platform-collector}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: collector
+  namespace: platform-collector
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- if $sendTo }}
+    # The one address that leads to the receiver.
+    - to:
+        - ipBlock: {cidr: {{ $sender.address }}/32}
+      ports:
+        - {protocol: TCP, port: {{ $sender.port }}}
+    {{- else }}
+    {{- include "tools.toStores" . | nindent 4 }}
+    {{- end }}
+    # The machine's own agent. A rule with an address would not match a machine on every kind of cluster network.
+    - ports:
+        - {protocol: TCP, port: 10250}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.collector.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        {{- include "tools.onlyCollector" "collector" | nindent 8 }}
+      message: Only the collector runs here, from its own exact image.
+    - expression: >-
+        (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
+        (!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+        (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        variables.pod.containers.all(c, has(c.securityContext) &&
+          (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+          has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+          has(c.securityContext.capabilities) && !has(c.securityContext.capabilities.add) &&
+          has(c.securityContext.capabilities.drop) && "ALL" in c.securityContext.capabilities.drop)
+      message: The collector gets no special rights on the machine.
+    - expression: >-
+        variables.pod.volumes.all(v, has(v.configMap) || has(v.emptyDir) || has(v.projected) ||
+          (has(v.hostPath) && v.hostPath.path == "/var/log/pods" &&
+            variables.pod.containers.all(c, c.volumeMounts.all(m, m.name != v.name || (has(m.readOnly) && m.readOnly)))))
+      message: The only machine folder is /var/log/pods, and only for reading.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.collector.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.collector.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-collector
+{{- end }}
+{{- if hasKey . "receiver" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-receiver
+  labels:
+    platform.thecloudgeek.io/environment: {{ $env }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: receiver
+  namespace: platform-receiver
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: receiver
+  namespace: platform-receiver
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Google gives every sender an address from this range on the way.
+    - from:
+        - ipBlock: {cidr: {{ $link.range }}}
+      ports:
+        {{- range $accepts }}
+        - {protocol: TCP, port: {{ .port }}}
+        {{- end }}
+  egress:
+    {{- include "tools.toStores" . | nindent 4 }}
+    # The clusters' public keys. Google serves them from no fixed address.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.receiver.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        {{- include "tools.onlyCollector" "receiver" | nindent 8 }}
+      message: Only the receiver runs here, from its own exact image.
+    - expression: >-
+        variables.pod.volumes.all(v, has(v.configMap) || (has(v.secret) && v.secret.secretName == "receiver-tls"))
+      message: The receiver gets its settings and its own certificate.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.receiver.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.receiver.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-receiver
+{{- end }}
+{{- end }}
