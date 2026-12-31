@@ -99,10 +99,9 @@ spec:
                 projectId: {{ .Values.platformProjectId }}
                 registry: {{ .Values.workloadRegistry }}
                 paths: {{ $paths | toJson }}
-                {{- if $disks }}
+                # Always here, also when empty, or the file could fill them in.
                 disks: {{ $disks | toJson }}
                 revision: {{ .Values.serviceRevision | quote }}
-                {{- end }}
         - repoURL: {{ $github }}/platform-apps.git
           targetRevision: main
           ref: apps

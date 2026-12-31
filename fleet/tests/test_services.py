@@ -174,6 +174,8 @@ class Files(unittest.TestCase):
             "projectId": "evil-dev-platform",
             "registry": "ghcr.io/evil",
             "paths": [{"name": "reference@1", "stages": ["development"]}],
+            "disks": ["orders/hello-world"],
+            "revision": "b" * 40,
         }
         chart = generated(self.root, PATH)["spec"]["sources"][0]
         values = chart["helm"]["valuesObject"]
