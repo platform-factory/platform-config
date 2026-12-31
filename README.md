@@ -14,6 +14,7 @@ The following table shows where to find each task or topic:
 | Give a service a web address | [Public web addresses](fleet/README.md#public-web-addresses) |
 | Check a workload before you release it | [Container profiles](fleet/containers/) |
 | See where container logs and metrics go | [Collectors and receiver](fleet/tools/) |
+| Run a private repository's jobs on our own machines | [GitHub runners](fleet/runners/) |
 | Inspect the optional controllers | [Application telemetry gateway](fleet/observability/) and [Sealed Secrets](fleet/secrets/), each pinned separately |
 | Understand service identity | The [last version of the Istio test](https://github.com/platform-factory/platform-config/tree/52e2a757cc3f71b74a41269582e94972b007a0a8/fleet/mesh), which used its own namespace and a second copy of the image |
 
