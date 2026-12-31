@@ -7,6 +7,10 @@ metadata:
 data:
   collector.yaml: |
     {{- $config | trim | nindent 4 }}
+  {{- with .Values.sendTo }}
+  receiver.crt: |
+    {{- .certificate | trim | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -21,7 +25,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: collector}
       annotations:
-        checksum/config: {{ $config | sha256sum }}
+        checksum/config: {{ print $config .Values.sendTo.certificate | sha256sum }}
     spec:
       # Made by fleet/dev, with the one permission it has: read this cluster's usage numbers.
       serviceAccountName: collector
@@ -56,6 +60,9 @@ spec:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: data, mountPath: /data}
             - {name: logs, mountPath: /var/log/pods, readOnly: true}
+            {{- if .Values.sendTo }}
+            - {name: token, mountPath: /token, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: collector}
@@ -63,4 +70,11 @@ spec:
           emptyDir: {}
         - name: logs
           hostPath: {path: /var/log/pods, type: Directory}
+        {{- with .Values.sendTo }}
+        # Says which cluster this is. It is useless anywhere except at the receiver.
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: {{ .name }}, expirationSeconds: 3600, path: token}
+        {{- end }}
 {{- end }}

@@ -11,10 +11,13 @@ import yaml
 FLEET = Path(__file__).resolve().parents[1]
 TOOLS = ("loki", "mimir", "grafana", "collector")
 PIN = "a" * 40
+CERTIFICATE = "-----BEGIN CERTIFICATE-----\nZXhhbXBsZQ==\n-----END CERTIFICATE-----\n"
+SETTINGS = yaml.safe_load((FLEET / "dev/values.yaml").read_text())
+SENDERS = SETTINGS["connection"]["senders"]
 
 
-def values(**changes):
-    prefix = "example-sharednp-"
+def values(folder="sharednp", **changes):
+    prefix = f"example-{folder}-"
     domains = [{"name": name, "projectId": prefix + name, "ready": True, "ownerGroup": name + "-engineering", "bindings": []}
                for name in ("cicd", "observe")]  # fmt: skip
     return {"gitOwner": "example", "environment": "shared-nonprod", "platformProjectId": prefix + "platform",
@@ -23,6 +26,32 @@ def values(**changes):
 
 def root(**changes):
     return template(FLEET / "dev", values(**changes), files=[FLEET / "dev/values-shared-nonprod.yaml"])
+
+
+def receiving(**changes):
+    """shared-prod, with every tool and the receiver."""
+    changes = {"environment": "shared-prod", "tools": dict.fromkeys((*TOOLS, "receiver"), PIN)} | changes
+    return template(FLEET / "dev", values("sharedprd", **changes), files=[FLEET / "dev/values-shared-prod.yaml"])
+
+
+def sending(environment="development", invalid=False, connection=None, **changes):
+    """An environment that sends, and stores nothing itself."""
+    folder = SETTINGS["environments"][environment]["folder"]
+    link = {"certificate": CERTIFICATE, "senders": {environment: {"collector": PIN}}} | (connection or {})
+    given = {"gitOwner": "example", "environment": environment, "platformProjectId": f"example-{folder}-platform", "approvedDomains": [], "connection": link}
+    own = FLEET / f"dev/values-{(given | changes)['environment']}.yaml"
+    return template(FLEET / "dev", given | changes, files=[own] if own.exists() else [], invalid=invalid)
+
+
+def charts(docs):
+    """What each tool's Argo CD Application would make."""
+    apps = [app["spec"]["source"] for app in named(docs, "Application").values() if app["spec"]["source"].get("path") == "fleet/tools"]
+    return {app["helm"]["valuesObject"]["tool"]: template(FLEET / "tools", app["helm"]["valuesObject"], files=[]) for app in apps}
+
+
+def config(docs, name):
+    """A tool's settings file, as the tool would read it."""
+    return yaml.safe_load(named(docs, "ConfigMap")[name]["data"][name + ".yaml"])
 
 
 def named(docs, kind):
@@ -55,17 +84,22 @@ class Tools(unittest.TestCase):
         self.assertEqual(moved, ["observe-loki"])
 
     def test_a_project_allows_exactly_what_its_tool_needs(self):
-        for tool, app in self.apps.items():
-            project = named(self.root, "AppProject")[app["spec"]["project"]]["spec"]
-            made = {(doc["apiVersion"].rpartition("/")[0], doc["kind"]) for doc in self.charts[tool]}
-            self.assertEqual(made, {(kind["group"], kind["kind"]) for kind in project["namespaceResourceWhitelist"]}, tool)
-            self.assertEqual([place["namespace"] for place in project["destinations"]], [app["spec"]["destination"]["namespace"]])
+        for docs in (self.root, receiving(), sending()):
+            made = charts(docs)
+            for app in named(docs, "Application").values():
+                if app["spec"]["source"].get("path") != "fleet/tools":
+                    continue
+                tool = app["spec"]["source"]["helm"]["valuesObject"]["tool"]
+                project = named(docs, "AppProject")[app["spec"]["project"]]["spec"]
+                kinds = {(doc["apiVersion"].rpartition("/")[0], doc["kind"]) for doc in made[tool]}
+                self.assertEqual(kinds, {(kind["group"], kind["kind"]) for kind in project["namespaceResourceWhitelist"]}, tool)
+                self.assertEqual([place["namespace"] for place in project["destinations"]], [app["spec"]["destination"]["namespace"]])
 
     def test_exact_images_and_no_secrets(self):
-        for tool, docs in self.charts.items():
+        for docs in [*self.charts.values(), charts(receiving())["receiver"], charts(sending())["collector"]]:
             for doc in docs:
                 self.assertNotEqual(doc["kind"], "Secret")
-                for container in doc["spec"]["template"]["spec"]["containers"] if doc["kind"] in ("StatefulSet", "DaemonSet") else []:
+                for container in doc["spec"]["template"]["spec"]["containers"] if doc["kind"] in ("StatefulSet", "DaemonSet", "Deployment") else []:
                     self.assertRegex(container["image"], r"^[^@]+:[0-9.]+@sha256:[0-9a-f]{64}$")
             self.assertNotRegex(yaml.safe_dump_all(docs), r"(?i)password\s*[:=]")
 
@@ -92,6 +126,83 @@ class Tools(unittest.TestCase):
             with self.subTest(what):
                 message = template(FLEET / "dev", values(**change), files=[FLEET / "dev/values-shared-nonprod.yaml"], invalid=True)
                 self.assertRegex(message, "tools")
+
+    def test_nobody_sends_until_their_own_line_says_so(self):
+        self.assertEqual({sender["collector"] for sender in SENDERS.values()} | {SETTINGS["connection"]["certificate"]}, {""})
+        quiet = {name: sender | {"collector": ""} for name, sender in SENDERS.items()}
+        for name in SENDERS:
+            # Another environment being on changes nothing here.
+            others = {other: {"collector": PIN if other != name else ""} for other in SENDERS}
+            off = sending(name, connection={"certificate": "", "senders": quiet})
+            self.assertEqual(sending(name, connection={"senders": others}), off)
+            self.assertFalse([doc for doc in off if "fleet/tools" in str(doc) or "platform-collector" in str(doc)])
+
+    def test_a_sender_gets_only_a_collector_and_one_way_out(self):
+        for name, line in SENDERS.items():
+            docs = sending(name)
+            self.assertEqual(set(charts(docs)), {"collector"})
+            self.assertNotIn("observe", named(docs, "Namespace"))
+            rule = next(doc for doc in docs if doc["kind"] == "NetworkPolicy" and doc["metadata"]["namespace"] == "platform-collector")
+            away = [way for way in rule["spec"]["egress"] if "to" in way]
+            self.assertEqual(away, [{"to": [{"ipBlock": {"cidr": line["address"] + "/32"}}], "ports": [{"protocol": "TCP", "port": line["port"]}]}])
+            made = charts(docs)["collector"]
+            settings = config(made, "collector")
+            self.assertEqual(settings["exporters"]["otlphttp"]["endpoint"], f"https://{line['address']}:{line['port']}")
+            self.assertEqual(set(settings["exporters"]), {"otlphttp"})
+            self.assertTrue(settings["extensions"]["bearertokenauth"]["wait_for_token_file"], "a token that is never renewed must show at the start")
+            (pod,) = [doc["spec"]["template"]["spec"] for doc in made if doc["kind"] == "DaemonSet"]
+            (token,) = [volume["projected"]["sources"][0]["serviceAccountToken"] for volume in pod["volumes"] if "projected" in volume]
+            self.assertEqual((token["audience"], token["expirationSeconds"]), (settings["exporters"]["otlphttp"]["tls"]["server_name_override"], 3600))
+
+    def test_two_certificates_while_one_replaces_the_other(self):
+        both = charts(sending(connection={"certificate": CERTIFICATE + CERTIFICATE.replace("ZXhh", "YXhh")}))["collector"]
+        self.assertEqual(named(both, "ConfigMap")["collector"]["data"]["receiver.crt"].count("BEGIN CERTIFICATE"), 2)
+        before, after = (next(doc["spec"]["template"] for doc in docs if doc["kind"] == "DaemonSet") for docs in (charts(sending())["collector"], both))
+        self.assertNotEqual(before, after, "a new certificate must restart the collector")
+
+    def test_each_port_belongs_to_one_environment(self):
+        docs = receiving()
+        made = charts(docs)["receiver"]
+        settings = config(made, "receiver")
+        self.assertEqual(set(settings["service"]["pipelines"]), {f"{kind}/{name}" for name in SENDERS for kind in ("logs", "metrics")})
+        for name, line in SENDERS.items():
+            door = settings["receivers"]["otlp/" + name]["protocols"]["http"]
+            self.assertTrue(door["endpoint"].endswith(f":{line['port']}"))
+            self.assertEqual(door["auth"]["authenticator"], "oidc/" + name)
+            (known,) = settings["extensions"]["oidc/" + name]["providers"]
+            folder = SETTINGS["environments"][name]["folder"]
+            cluster = f"https://container.googleapis.com/v1/projects/example-{folder}-platform/locations/us-central1/clusters/{folder}-primary"
+            self.assertEqual(known, {"issuer_url": cluster, "jwks_url": cluster + "/jwks", "audience": "receiver.shared-prod"})
+            for kind in ("logs", "metrics"):
+                flow = settings["service"]["pipelines"][f"{kind}/{name}"]
+                self.assertEqual((flow["receivers"], flow["exporters"]), (["otlp/" + name], [f"otlphttp/{kind}-{name}"]))
+                self.assertEqual(settings["exporters"][f"otlphttp/{kind}-{name}"]["headers"], {"X-Scope-OrgID": name})
+        ports = {line["port"] for line in SENDERS.values()}
+        service = named(made, "Service")["receiver"]["spec"]
+        self.assertEqual({port["port"] for port in service["ports"]}, ports)
+        self.assertEqual(service["loadBalancerSourceRanges"], [SETTINGS["connection"]["range"]])
+        rule = next(doc for doc in docs if doc["kind"] == "NetworkPolicy" and doc["metadata"]["namespace"] == "platform-receiver")
+        self.assertEqual({port["port"] for port in rule["spec"]["ingress"][0]["ports"]}, ports)
+
+    def test_grafana_shows_every_sender_and_its_own(self):
+        sources = yaml.safe_load(next(text for doc in charts(receiving())["grafana"] if doc["kind"] == "ConfigMap" for text in doc["data"].values() if "datasources:" in text))
+        self.assertEqual({source["name"] for source in sources["datasources"]}, {f"{kind} {name}" for kind in ("Logs", "Metrics") for name in (*SENDERS, "shared-prod")})
+
+    def test_a_wrong_connection_is_refused(self):
+        key = CERTIFICATE.replace("CERTIFICATE", "PRIVATE KEY")
+        on = {"development": {"collector": PIN}}
+        far = {"elsewhere": {"address": "10.9.0.250", "port": 4409, "collector": ""}}
+        wrong = {
+            "no certificate": ({"connection": {"certificate": "", "senders": on}}, "needs the receiver's certificate"),
+            "a private key": ({"connection": {"certificate": key, "senders": on}}, "connection.certificate|connection/certificate"),
+            "a branch": ({"connection": {"senders": {"development": {"collector": "main"}}}}, "connection.senders.development.collector|connection/senders/development/collector"),
+            "storing and sending": ({"tools": {"loki": PIN}}, "either stores or sends"),
+            "the receiver in another environment": ({"tools": {"receiver": PIN}, "connection": {"senders": {}}}, "names shared-prod as the receiver"),
+            "a sender nobody knows": ({"environment": "shared-prod", "tools": {"receiver": PIN}, "connection": {"senders": far}}, "elsewhere cannot send"),
+        }
+        for what, (change, reason) in wrong.items():
+            with self.subTest(what):
+                self.assertRegex(sending(invalid=True, **change), reason)
 
 
 if __name__ == "__main__":

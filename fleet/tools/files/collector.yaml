@@ -2,6 +2,14 @@
 extensions:
   health_check: {endpoint: "${env:POD_IP}:13133"}
   file_storage: {directory: /data}
+  {{- if .Values.sendTo }}
+  # Kubernetes replaces the token well before its hour is over. If the collector cannot watch for that, it must not
+  # start: it would look healthy and be refused an hour later.
+  bearertokenauth:
+    filename: /token/token
+    wait_for_token_file: true
+    retry_on_failure: {enabled: true, max_retries: 10, interval: 1s}
+  {{- end }}
 receivers:
   filelog:
     include: [/var/log/pods/*/*/*.log]
@@ -21,14 +29,22 @@ processors:
   memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
   batch: {}
 exporters:
+  {{- with .Values.sendTo }}
+  otlphttp:
+    endpoint: {{ .url }}
+    auth: {authenticator: bearertokenauth}
+    tls: {ca_file: /config/receiver.crt, server_name_override: {{ .name }}, min_version: "1.3"}
+  {{- else }}
   otlphttp/logs:
     endpoint: http://loki.observe.svc.cluster.local:3100/otlp
     headers: {X-Scope-OrgID: {{ .Values.environment }}}
   otlphttp/metrics:
     endpoint: http://mimir.observe.svc.cluster.local:8080/otlp
     headers: {X-Scope-OrgID: {{ .Values.environment }}}
+  {{- end }}
+{{- $away := not (empty .Values.sendTo) }}
 service:
-  extensions: [health_check, file_storage]
+  extensions: [health_check, file_storage{{ if $away }}, bearertokenauth{{ end }}]
   pipelines:
-    logs: {receivers: [filelog], processors: [memory_limiter, batch], exporters: [otlphttp/logs]}
-    metrics: {receivers: [kubeletstats], processors: [memory_limiter, batch], exporters: [otlphttp/metrics]}
+    logs: {receivers: [filelog], processors: [memory_limiter, batch], exporters: [{{ ternary "otlphttp" "otlphttp/logs" $away }}]}
+    metrics: {receivers: [kubeletstats], processors: [memory_limiter, batch], exporters: [{{ ternary "otlphttp" "otlphttp/metrics" $away }}]}

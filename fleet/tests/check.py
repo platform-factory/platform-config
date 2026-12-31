@@ -427,8 +427,12 @@ class Fleet(unittest.TestCase):
                 "controllerRevision",
                 "workloadRegistry",
                 "serviceRevision",
+                "connection",
             },
         )
+        # Addresses may be written down here. Sending anything is each environment's own choice.
+        link = defaults["connection"]
+        self.assertEqual({link["certificate"], *(sender["collector"] for sender in link["senders"].values())}, {""})
         self.assertEqual(defaults["platformProjectId"], "")
         self.assertEqual(defaults["approvedDomains"], [])
 

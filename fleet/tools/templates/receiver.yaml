@@ -1,0 +1,82 @@
+{{- if eq .Values.tool "receiver" }}
+{{- $config := tpl (.Files.Get "files/receiver.yaml") . }}
+{{- $labels := dict "app.kubernetes.io/name" "receiver" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: receiver
+data:
+  receiver.yaml: |
+    {{- $config | trim | nindent 4 }}
+---
+# A private address in this environment's own network. platform-network lets the senders' networks reach it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: receiver
+  annotations:
+    networking.gke.io/load-balancer-type: Internal
+spec:
+  type: LoadBalancer
+  # Keeps the address a sender appears to come from, so the rules about it work.
+  externalTrafficPolicy: Local
+  loadBalancerSourceRanges: [{{ .Values.range | quote }}]
+  selector: {{ $labels | toJson }}
+  ports:
+    {{- range .Values.accepts }}
+    - {name: {{ .environment | trunc 15 | trimSuffix "-" }}, port: {{ .port }}, targetPort: {{ .port }}}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receiver
+  labels: {{ $labels | toJson }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {{ $labels | toJson }}
+  template:
+    metadata:
+      labels: {{ $labels | toJson }}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      serviceAccountName: receiver
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receiver
+          image: {{ .Values.images.collector }}
+          args: ["--config=/config/receiver.yaml"]
+          env:
+            - {name: GOMEMLIMIT, value: 200MiB}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+          ports:
+            - {name: health, containerPort: 13133}
+          readinessProbe:
+            httpGet: {path: /, port: health}
+          livenessProbe:
+            httpGet: {path: /, port: health}
+            initialDelaySeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          {{- include "tools.container" . | nindent 10 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: certs, mountPath: /certs, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: receiver}
+        # Made by hand, once. See the README.
+        - name: certs
+          secret: {secretName: receiver-tls, defaultMode: 0440}
+{{- end }}

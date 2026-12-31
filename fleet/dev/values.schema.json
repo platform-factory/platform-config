@@ -215,7 +215,40 @@
         "loki": {"$ref": "#/definitions/revision"},
         "mimir": {"$ref": "#/definitions/revision"},
         "grafana": {"$ref": "#/definitions/revision"},
-        "collector": {"$ref": "#/definitions/revision"}
+        "collector": {"$ref": "#/definitions/revision"},
+        "receiver": {"$ref": "#/definitions/revision"}
+      }
+    },
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receiver", "region", "range", "certificate", "senders"],
+      "properties": {
+        "receiver": {"$ref": "#/definitions/name"},
+        "region": {"type": "string", "pattern": "^[a-z]+-[a-z]+[0-9]+$"},
+        "range": {"type": "string", "pattern": "^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$"},
+        "certificate": {
+          "type": "string",
+          "maxLength": 8192,
+          "$comment": "Two, while one replaces the other. Never a private key.",
+          "pattern": "^((-----BEGIN CERTIFICATE-----\\n([A-Za-z0-9+/=]+\\n)+-----END CERTIFICATE-----\\n?){1,2})?$"
+        },
+        "senders": {
+          "type": "object",
+          "maxProperties": 5,
+          "$comment": "Google's load balancer has at most five ports before it opens all of them.",
+          "propertyNames": {"$ref": "#/definitions/name"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["address", "port", "collector"],
+            "properties": {
+              "address": {"type": "string", "format": "ipv4", "pattern": "^([0-9]{1,3}[.]){3}[0-9]{1,3}$"},
+              "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+              "collector": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/revision"}]}
+            }
+          }
+        }
       }
     }
   }

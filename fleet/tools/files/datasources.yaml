@@ -1,7 +1,7 @@
 # One pair for each environment, so a chart always says whose data it shows.
 apiVersion: 1
 datasources:
-{{- range .Values.senders }}
+{{- range .Values.shows }}
   - name: Logs {{ . }}
     uid: logs-{{ . }}
     type: loki

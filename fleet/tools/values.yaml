@@ -1,8 +1,12 @@
-# fleet/dev/templates/tools.yaml sets the first five for each tool. Nothing renders without them.
-tool: ""          # loki, mimir, grafana or collector
+# fleet/dev/templates/tools.yaml sets everything down to retentionDays. Nothing renders without a tool.
+tool: ""          # loki, mimir, grafana, collector or receiver
 environment: ""
 bucket: ""        # loki and mimir
-senders: []       # grafana: the environments whose logs and metrics it shows
+shows: []         # grafana: the environments whose logs and metrics it shows
+sendTo: {}        # collector: the receiver's url, name and certificate. Empty means the stores in its own cluster
+name: ""          # receiver: what its certificate says, and whom a sender's token must be meant for
+range: ""         # receiver: the addresses senders appear to come from
+accepts: []       # receiver: each sender's environment, port, and the address of its cluster's public keys
 retentionDays: 30
 # To upgrade a tool, change its line here and merge. Then name that commit in values-shared-nonprod.yaml,
 # and in values-shared-prod.yaml after it has worked there.

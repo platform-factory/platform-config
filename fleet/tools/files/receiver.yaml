@@ -1,0 +1,42 @@
+# Takes logs and metrics from other environments. Each has a port of its own, which accepts only tokens signed
+# by that environment's cluster. The port decides the name the data is stored under, whatever the sender says.
+extensions:
+  health_check: {endpoint: "${env:POD_IP}:13133"}
+  {{- range .Values.accepts }}
+  oidc/{{ .environment }}:
+    providers:
+      - {issuer_url: "{{ .cluster }}", jwks_url: "{{ .cluster }}/jwks", audience: {{ $.Values.name }}}
+  {{- end }}
+receivers:
+  {{- range .Values.accepts }}
+  otlp/{{ .environment }}:
+    protocols:
+      http:
+        endpoint: "${env:POD_IP}:{{ .port }}"
+        auth: {authenticator: oidc/{{ .environment }}}
+        tls: {cert_file: /certs/tls.crt, key_file: /certs/tls.key, min_version: "1.3"}
+        max_request_body_size: 10485760
+  {{- end }}
+processors:
+  memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
+exporters:
+  {{- range .Values.accepts }}
+  # No queue and no second try here. A sender hears "done" only when the data is stored, and tries again itself.
+  otlphttp/logs-{{ .environment }}:
+    endpoint: http://loki.observe.svc.cluster.local:3100/otlp
+    headers: {X-Scope-OrgID: {{ .environment }}}
+    sending_queue: {enabled: false}
+    retry_on_failure: {enabled: false}
+  otlphttp/metrics-{{ .environment }}:
+    endpoint: http://mimir.observe.svc.cluster.local:8080/otlp
+    headers: {X-Scope-OrgID: {{ .environment }}}
+    sending_queue: {enabled: false}
+    retry_on_failure: {enabled: false}
+  {{- end }}
+service:
+  extensions: [health_check{{ range .Values.accepts }}, oidc/{{ .environment }}{{ end }}]
+  pipelines:
+    {{- range .Values.accepts }}
+    logs/{{ .environment }}: {receivers: [otlp/{{ .environment }}], processors: [memory_limiter], exporters: [otlphttp/logs-{{ .environment }}]}
+    metrics/{{ .environment }}: {receivers: [otlp/{{ .environment }}], processors: [memory_limiter], exporters: [otlphttp/metrics-{{ .environment }}]}
+    {{- end }}

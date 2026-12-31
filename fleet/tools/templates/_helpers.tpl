@@ -132,7 +132,7 @@ spec:
   egress: {{ .egress | toJson }}
 {{- end -}}
 
-{{/* Grafana reads, the collector writes. Nothing else may reach the stores, which trust the environment name they are given. */}}
+{{/* Grafana reads, the collector and the receiver write. Nothing else may reach the stores, which trust the environment name they are given. */}}
 {{- define "tools.callers" -}}
 - podSelector:
     matchLabels: {app.kubernetes.io/name: grafana}
@@ -140,6 +140,10 @@ spec:
     matchLabels: {kubernetes.io/metadata.name: platform-collector}
   podSelector:
     matchLabels: {app.kubernetes.io/name: collector}
+- namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: platform-receiver}
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: receiver}
 {{- end -}}
 
 {{/* Google's bucket service has no fixed addresses, so this allows HTTPS to any public one. */}}
