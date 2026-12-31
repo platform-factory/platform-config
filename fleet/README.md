@@ -422,7 +422,7 @@ AppProjects restrict source, destination, and resource kinds. The admission poli
 
 The [platform checker](checker/) tests the rules in a running cluster and can send alerts. Automatic restore is a separate setting. In a [development drill](checker/README.md#what-we-have-tried), it restored the last passing version in 75 seconds. Production restore remains untested.
 
-For emails about problems that Google finds in a cluster, see [Security alerts](security/).
+For emails about problems that Google finds in a cluster, see [Security alerts](security/). The [image scanner](trivy/) checks what runs in a cluster for known flaws, and is off by default.
 
 ## Prove that admission is in effect
 
