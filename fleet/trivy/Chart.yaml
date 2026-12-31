@@ -1,0 +1,11 @@
+apiVersion: v2
+name: trivy
+description: Checks the images that run in a cluster for known flaws
+type: application
+version: 0.1.0
+# The official chart. A copy is in charts/, so a change upstream can't reach a cluster.
+# test_trivy.py checks that the copy is the official file.
+dependencies:
+  - name: trivy-operator
+    version: 0.39.0
+    repository: https://aquasecurity.github.io/helm-charts/

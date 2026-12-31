@@ -1,0 +1,15 @@
+# Google's metrics collector reads the counts from here, and an alert watches them.
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: trivy-operator
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: trivy-operator}
+  endpoints:
+    - port: metrics
+      interval: 120s
+      # Google charges for each value. Keep one count, and only the two levels that we scan for.
+      metricRelabeling:
+        - {action: keep, sourceLabels: [__name__, severity], regex: trivy_image_vulnerabilities;(High|Critical)}

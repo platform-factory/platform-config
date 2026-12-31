@@ -1,0 +1,284 @@
+{{- /*
+Trivy Operator checks the images that run in the cluster for known flaws. An environment gets it only by
+naming a commit of this repository under "security", whose fleet/trivy chart runs it.
+
+It has two kinds of pod. The operator talks to the cluster and never opens an image. A scan opens one
+image, which someone else made, and has no rights in the cluster. Both use one identity, because the
+operator allows no other choice, so the rule for pods keeps the token away from a scan.
+*/ -}}
+{{- $security := get (.Values.security | default dict) .Values.environment | default dict }}
+{{- with $security.trivy }}
+{{- $env := $.Values.environment }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-trivy
+  labels:
+    platform.thecloudgeek.io/environment: {{ $env }}
+    platform.thecloudgeek.io/area: security
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+# platform-access lets this identity, in this namespace, download our service images. Nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trivy-operator
+  namespace: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# In the whole cluster it may see what runs, and write its reports. It can't read a Secret or a
+# setting, and can't start or change anything.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch]
+  - apiGroups: [aquasecurity.github.io]
+    resources: [vulnerabilityreports]
+    verbs: [get, list, watch, create, update, delete]
+  # The checks behind these are off, but it lists all of them for each request for its counts.
+  - apiGroups: [aquasecurity.github.io]
+    resources:
+      - clustercompliancereports
+      - clusterrbacassessmentreports
+      - configauditreports
+      - exposedsecretreports
+      - infraassessmentreports
+      - rbacassessmentreports
+      - sbomreports
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: platform-trivy}
+subjects:
+  - {kind: ServiceAccount, name: trivy-operator, namespace: platform-trivy}
+---
+# In its own namespace it starts the scans and reads their results.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: trivy-operator
+  namespace: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  # At each start it tries to make its settings and an empty Secret, and stops if it may not.
+  - apiGroups: [""]
+    resources: [configmaps, secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps, secrets]
+    resourceNames: [trivy-operator, trivy-operator-trivy-config, trivy-operator-policies-config]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: trivy-operator
+  namespace: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: trivy-operator}
+subjects:
+  - {kind: ServiceAccount, name: trivy-operator, namespace: platform-trivy}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-by-default
+  namespace: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: operator
+  namespace: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: trivy-operator}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Google's metrics collector.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: gmp-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: collector}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    {{- include "packages.toNames" . | nindent 4 }}
+    # The cluster's own API.
+    - to:
+        - ipBlock: {cidr: {{ $security.api }}}
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scan
+  namespace: platform-trivy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: trivy-scan}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "packages.toNames" . | nindent 4 }}
+    # Google's metadata, where a scan gets its short-lived pass for our images.
+    - to:
+        - ipBlock: {cidr: 169.254.169.254/32}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8080}
+    # The images and the list of flaws. The registries have no fixed addresses.
+    {{- include "runners.toInternet" . | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.trivy.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+    - name: images
+      expression: >-
+        variables.pod.containers.map(c, c.image) +
+        (has(variables.pod.initContainers) ? variables.pod.initContainers.map(c, c.image) : [])
+    - name: scan
+      expression: >-
+        has(object.metadata.labels) && "app.kubernetes.io/name" in object.metadata.labels &&
+        object.metadata.labels["app.kubernetes.io/name"] == "trivy-scan"
+  validations:
+    - expression: >-
+        variables.pod.serviceAccountName == "trivy-operator" &&
+        (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+        variables.images.all(image, image.matches("^[^@]+@sha256:[0-9a-f]{64}$") &&
+          image.startsWith(variables.scan ? "mirror.gcr.io/aquasec/trivy:" : "mirror.gcr.io/aquasec/trivy-operator:"))
+      message: Only Trivy Operator and its scans run here, from exact images.
+    # A scan opens files from outside, so it never gets a token for the cluster.
+    - expression: >-
+        !variables.scan ||
+        (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+         (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir))))
+      message: A scan gets empty folders and no token.
+    - expression: >-
+        variables.scan || !has(variables.pod.volumes) ||
+        variables.pod.volumes.all(v, has(v.emptyDir) || has(v.projected))
+      message: The operator gets empty folders and its own token.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.trivy.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.trivy.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-trivy
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-trivy
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: platform-trivy
+      server: https://kubernetes.default.svc
+  # The kinds of report that Trivy Operator adds to Kubernetes. The chart can't give Trivy any rights.
+  clusterResourceWhitelist:
+    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+    # Everyone who may view the cluster may read the reports. The chart has no switch for these.
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: aggregate-config-audit-reports-view}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: aggregate-exposed-secret-reports-view}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: aggregate-vulnerability-reports-view}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}
+    - {group: monitoring.googleapis.com, kind: PodMonitoring}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-trivy
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform-trivy
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ . | quote }}
+    path: fleet/trivy
+    helm:
+      releaseName: trivy-operator
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-trivy
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+      # Some of the new kinds are too large for the annotation that Argo CD writes otherwise.
+      - ServerSideApply=true
+{{- end }}

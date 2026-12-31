@@ -1,0 +1,57 @@
+# Nothing here differs between environments. fleet/dev/templates/trivy.yaml has the namespace, the
+# rights, the network rules, and the rule for pods. To upgrade, see README.md.
+trivy-operator:
+  # Google's own namespaces. We can't change those images, and Google patches them.
+  excludeNamespaces: kube-system,gke-managed-*,gmp-system
+  targetWorkloads: pod,replicaset,statefulset,daemonset,cronjob,job
+  # The chart would let it start jobs and read logs in every namespace. We write narrower rights.
+  rbac: {create: false}
+  serviceAccount: {create: false, name: trivy-operator}
+  image:
+    tag: 0.37.0@sha256:4dfe61ed257069e865b695f4bf9b7a03c858507aa14a281358902c7716048a46
+  operator:
+    # Only known flaws in images.
+    vulnerabilityScannerEnabled: true
+    configAuditScannerEnabled: false
+    rbacAssessmentScannerEnabled: false
+    infraAssessmentScannerEnabled: false
+    clusterComplianceEnabled: false
+    exposedSecretScannerEnabled: false
+    sbomGenerationEnabled: false
+    clusterSbomCacheEnabled: false
+    # Otherwise it can read any Secret in the cluster by name.
+    accessGlobalSecretsAndServiceAccount: false
+    scanJobsConcurrentLimit: 1
+    # A report is deleted after a day, which starts a new scan.
+    scannerReportTTL: 24h
+  compliance: {specs: []}
+  # The operator makes its own empty Secret. It has no password to keep.
+  policiesBundle: {existingSecret: true}
+  resources:
+    requests: {cpu: 10m, memory: 128Mi}
+    limits: {cpu: 200m, memory: 384Mi}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10000
+    runAsGroup: 10000
+    seccompProfile: {type: RuntimeDefault}
+  trivyOperator:
+    scanJobsInSameNamespace: false
+    scanJobAutomountServiceAccountToken: false
+    # The network rules find a scan by this label.
+    scanJobPodTemplateLabels: app.kubernetes.io/name=trivy-scan
+    scanJobPodTemplatePodSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 10000
+      runAsGroup: 10000
+      seccompProfile: {type: RuntimeDefault}
+  trivy:
+    existingSecret: true
+    image:
+      tag: 0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    # Only what someone can act on today: serious, and with a fix.
+    severity: HIGH,CRITICAL
+    ignoreUnfixed: true
+    resources:
+      requests: {cpu: 50m, memory: 100M}
+      limits: {cpu: 500m, memory: 500M}
