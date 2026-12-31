@@ -62,6 +62,7 @@ Know the following limits before you rely on the package server:
 
 - **Any runner job can read the list of `python-own`**: the names, versions, file names, and checksums. Pulp protects the files and their descriptions, not the list.
 - **Traffic inside the cluster isn't encrypted.** A job's token crosses the cluster network as plain text. The token is valid for minutes, and only for that environment's package server.
+- **It's slower than pypi.org.** On our runner, 90 files took 46 seconds from the package server and 10 seconds from pypi.org.
 - **It runs as one copy.** During a release or a machine change, jobs can't install packages for about a minute.
 - **Nothing removes old copies.** Watch the disk, and make it larger when it fills up.
 
