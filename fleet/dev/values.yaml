@@ -55,6 +55,9 @@ connection:
     production: {address: 10.140.0.250, port: 4403, collector: "672a0b742aa6f4a21e8c118a6fbf9d4c05563658"}
 # The security tools. An environment gets one once its line names a commit of this
 # repository whose chart runs it. "api" is where the cluster's own API answers, as in
-# platform-management. See ../trivy/README.md.
+# platform-management. See ../trivy/README.md and ../falco/README.md.
 security:
-  development: {api: 172.28.255.240/28, trivy: "ea9c922fbf625eee93654d002522e593993a09db"}
+  development:
+    api: 172.28.255.240/28
+    trivy: "ea9c922fbf625eee93654d002522e593993a09db"
+    falco: "0b3a7e60006bd27e7a5625c8dbce4466eb7759b9"
