@@ -6,6 +6,7 @@ It keeps copies of public packages and holds our own private ones. Only runner j
 */ -}}
 {{- with .Values.packages }}
 {{- $env := $.Values.environment }}
+{{- $disk := .disk | default (dict "name" "packages") }}
 {{- if not $.Values.runners }}{{ fail "packages: only jobs on our own runners can use it, so it needs runners" }}{{ end }}
 ---
 apiVersion: v1
@@ -148,7 +149,7 @@ spec:
         variables.pod.serviceAccountName == "packages"
         ? (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
            variables.pod.volumes.all(v, has(v.emptyDir) ||
-             (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == "packages")))
+             (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == "{{ $disk.name }}")))
         : (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.projected)))
       message: The server gets its disk and no token. The snapshot job gets a token and no disk.
 ---
@@ -206,7 +207,9 @@ spec:
       releaseName: packages
       valuesObject:
         registry: {{ $.Values.workloadRegistry }}
+        disk: {{ $disk | toJson }}
         github:
+          audience: packages-{{ $env }}
           organization: {{ .organization | quote }}
           publishers: {{ .publishers | default list | toJson }}
   destination:

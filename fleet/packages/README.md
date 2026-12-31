@@ -29,15 +29,18 @@ To download private packages too, sign in first:
       contents: read
       id-token: write
     steps:
+      # The runner's image has no Python tools of its own.
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with: {python-version: "3.13"}
       - name: Sign in to the package server
         run: |
           token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=packages" | jq -r .value)
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=packages-shared-prod" | jq -r .value)
           (umask 077; echo "machine packages.platform-packages login __token__ password $token" > ~/.netrc)
       - run: pip install --extra-index-url http://packages.platform-packages:24817/pypi/python-own/simple/ PACKAGE
 ```
 
-Replace `PACKAGE` with the name of the private package.
+Replace `PACKAGE` with the name of the private package. On the `shared-nonprod` runners, use the audience `packages-shared-nonprod`. Each package server accepts only its own.
 
 GitHub's token is valid for about five minutes. Sign in right before you install, and again if the job installs something later.
 
@@ -46,16 +49,19 @@ GitHub's token is valid for about five minutes. Sign in right before you install
 To publish, get the token in the same way, and give it to Twine as the password in the same step:
 
 ```bash
+pip install twine
 TWINE_USERNAME=__token__ TWINE_PASSWORD="$token" twine upload --non-interactive \
   --repository-url http://packages.platform-packages:24817/pypi/python-own/legacy/ dist/*
 ```
+
+Publishing works only on the `main` branch, after a push or when a person starts the workflow. A job can add new files. It can't replace or delete a file, so a fix needs a new version.
 
 ## Limits
 
 Know the following limits before you rely on the package server:
 
-- **Any runner job can read the names and versions in `python-own`.** Pulp protects the files, not the list.
-- **Traffic inside the cluster isn't encrypted.** A job's token crosses the cluster network as plain text. The token is valid for minutes, and only for this server.
+- **Any runner job can read the list of `python-own`**: the names, versions, file names, and checksums. Pulp protects the files and their descriptions, not the list.
+- **Traffic inside the cluster isn't encrypted.** A job's token crosses the cluster network as plain text. The token is valid for minutes, and only for that environment's package server.
 - **It runs as one copy.** During a release or a machine change, jobs can't install packages for about a minute.
 - **Nothing removes old copies.** Watch the disk, and make it larger when it fills up.
 
@@ -83,22 +89,56 @@ Know the following limits before you rely on the package server:
 
 1. Merge the change in the `pulp` repository, and note the image's tag and digest.
 2. In this repository, put them in `values.yaml`, and merge.
-3. Make a snapshot, because an upgrade can change the database:
+3. Make a snapshot, because an upgrade can change the database. Wait until it's usable:
 
    ```bash
-   kubectl -n platform-packages create job --from=cronjob/snapshots before-upgrade
+   kubectl create -f - <<'EOF'
+   apiVersion: snapshot.storage.k8s.io/v1
+   kind: VolumeSnapshot
+   metadata:
+     name: SNAPSHOT
+     namespace: platform-packages
+   spec:
+     volumeSnapshotClassName: packages
+     source: {persistentVolumeClaimName: DISK}
+   EOF
+   kubectl -n platform-packages wait volumesnapshot/SNAPSHOT \
+     --for=jsonpath='{.status.readyToUse}'=true --timeout=15m
    ```
 
-4. Move `revision` in `shared-nonprod` first. After a job there can install and publish, move it in `shared-prod`.
+   Replace the following:
+
+   - `SNAPSHOT`: a new name, such as `before-upgrade-20270115`
+   - `DISK`: the disk in use, which is `packages` unless you restored a snapshot before
+
+4. Move `revision` in `shared-nonprod` first. After a job there can install and publish, make a snapshot in `shared-prod`, and move `revision` there.
+
+The daily cleanup never deletes a snapshot that you made by hand. Delete it yourself when you no longer need it.
 
 ## Restore a snapshot
 
 A job makes a snapshot of the disk every day, and keeps the newest seven. The disk holds the packages, the database, and the two keys that Pulp made at its first start.
 
-To see the snapshots, run the following command:
+A restore makes a second disk from a snapshot, and leaves the first one alone. Everything that was published after the snapshot is missing from the second disk.
 
-```bash
-kubectl -n platform-packages get volumesnapshots
-```
+1. List the snapshots, and choose one:
 
-A restore makes a second disk from a snapshot and leaves the first one alone. The steps aren't written yet, because nobody has tried a restore on Google Cloud.
+   ```bash
+   kubectl -n platform-packages get volumesnapshots
+   ```
+
+2. In the environment's file, under `packages`, add the following line. To undo an upgrade too, put back the earlier `revision`.
+
+   ```yaml
+     disk: {name: packages-NUMBER, snapshot: SNAPSHOT}
+   ```
+
+   Replace the following:
+
+   - `NUMBER`: a number that you haven't used before, such as `2`
+   - `SNAPSHOT`: the name of the snapshot
+
+3. Merge, move the cluster's pin, and sync `workload-root`. The server restarts on the second disk.
+4. Install and publish from a job.
+
+Keep the line in the file. Without it, the server goes back to the first disk. When you no longer need the first disk, delete it by hand, in Kubernetes and then in Google Cloud.

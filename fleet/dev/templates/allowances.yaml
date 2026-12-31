@@ -1,9 +1,9 @@
 {{- /*
 What a named service may have beyond the standard: a disk, a bucket, and others that may call it.
 Everything else stays refused. The service still has to ask for its disk and bucket in its own repository.
-An environment without allowances gets nothing from this file.
+An environment without allowances gets nothing from this file, except the disk type if it has a package server.
 */ -}}
-{{- $disks := false }}
+{{- $disks := not (empty .Values.packages) }}
 {{- range .Values.approvedDomains }}
   {{- with get ($.Values.allowances | default dict) .name }}
     {{- range . }}{{ if .disk }}{{ $disks = true }}{{ end }}{{ end }}

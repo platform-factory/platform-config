@@ -6,10 +6,13 @@ images:
   database: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
 # The name that jobs connect to.
 host: packages.platform-packages
-disk: {class: kept, size: 20Gi}
+# To go back to a snapshot, an environment gives its disk a new name and names the snapshot. See README.md.
+disk: {name: packages, snapshot: "", class: kept, size: 20Gi}
 github:
   issuer: https://token.actions.githubusercontent.com
   keys: https://token.actions.githubusercontent.com/.well-known/jwks
+  # A token must say that it is for this server.
+  audience: packages
   # The number of the GitHub organization. Its jobs may read private packages.
   organization: ""
   # The repositories that may publish, by number. A name can be taken over, a number cannot.

@@ -29,6 +29,8 @@ spec:
             - name: snapshots
               image: {{ printf "%s/pulp%s" .Values.registry .Values.images.pulp }}
               command: [python, /config/snapshot.py]
+              env:
+                - {name: PACKAGES_DISK, value: {{ .Values.disk.name }}}
               resources:
                 requests: {cpu: 5m, memory: 32Mi}
                 limits: {cpu: 100m, memory: 128Mi}

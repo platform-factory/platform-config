@@ -65,6 +65,7 @@ class Packages(unittest.TestCase):
                 continue
             given = json.loads({item["name"]: item["value"] for item in container["env"]}["PACKAGES_GITHUB"])
             self.assertEqual((given["issuer"], given["organization"], given["publishers"]), ("https://token.actions.githubusercontent.com", "999", ["111"]))
+            self.assertEqual(given["audience"], "packages-shared-nonprod")  # A token for one environment is worth nothing in the other.
 
     def test_only_runner_jobs_come_in_and_no_private_address_goes_out(self):
         rule = named(self.root, "NetworkPolicy", "platform-packages")["packages"]["spec"]
@@ -104,10 +105,29 @@ class Packages(unittest.TestCase):
         self.assertEqual((disk["spec"]["storageClassName"], disk["spec"]["accessModes"]), ("kept", ["ReadWriteOncePod"]))
         self.assertEqual(named(self.made, "Deployment")["packages"]["spec"]["strategy"], {"type": "Recreate"})
 
+    def test_a_restore_makes_a_second_disk_and_keeps_the_first(self):
+        docs = packages(packages=ASK | {"disk": {"name": "packages-2", "snapshot": "before-upgrade"}})
+        values = named(docs, "Application")["platform-packages"]["spec"]["source"]["helm"]["valuesObject"]
+        made = template(FLEET / "packages", values | IMAGE, files=[])
+        (disk,) = named(made, "PersistentVolumeClaim").values()
+        self.assertEqual((disk["metadata"]["name"], disk["spec"]["dataSource"]["name"], disk["spec"]["resources"]["requests"]["storage"]), ("packages-2", "before-upgrade", "20Gi"))
+        pod = named(made, "Deployment")["packages"]["spec"]["template"]
+        (job,) = named(made, "CronJob")["snapshots"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(job["env"], [{"name": "PACKAGES_DISK", "value": "packages-2"}])
+        rule = named(docs, "ValidatingAdmissionPolicy")["pods.packages.platform.thecloudgeek.io"]["spec"]
+        self.assertTrue(permitted(rule, pod))
+        self.assertFalse(permitted(rule, self.pod))  # Nothing starts on the first disk any more.
+
+    def test_its_disk_type_is_there_without_any_other_service(self):
+        self.assertIn("kept", named(packages(allowances=None), "StorageClass"))
+
     def test_our_pods_are_allowed_and_everything_near_them_is_not(self):
         rule = named(self.root, "ValidatingAdmissionPolicy")["pods.packages.platform.thecloudgeek.io"]["spec"]
         self.assertTrue(permitted(rule, self.pod))
         self.assertTrue(permitted(rule, self.job))
+        running = deepcopy(self.job)  # Kubernetes adds the token before the rule looks.
+        running["spec"]["volumes"] = [{"name": "kube-api-access", "projected": {"sources": [{"serviceAccountToken": {"path": "token"}}]}}]
+        self.assertTrue(permitted(rule, running))
         token = {"name": "more", "projected": {"sources": [{"serviceAccountToken": {"path": "token"}}]}}
         disk = {"name": "more", "persistentVolumeClaim": {"claimName": "packages"}}
         wrong = {
@@ -133,6 +153,7 @@ class Packages(unittest.TestCase):
             "a branch": ({"packages": ASK | {"revision": "main"}}, "revision"),
             "a repository's name": ({"packages": ASK | {"publishers": ["example/pulp"]}}, "publishers"),
             "no organization": ({"packages": {"revision": PIN}}, "organization"),
+            "a disk without its snapshot": ({"packages": ASK | {"disk": {"name": "packages-2"}}}, "snapshot"),
             "no runners": ({"runners": None}, "runners"),
         }
         for what, (change, reason) in wrong.items():

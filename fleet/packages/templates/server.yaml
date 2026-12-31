@@ -3,10 +3,15 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: packages
+  name: {{ .Values.disk.name }}
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    # After a restore, the first disk stays, and Argo CD does not mind.
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 spec:
+  {{- with .Values.disk.snapshot }}
+  dataSource: {apiGroup: snapshot.storage.k8s.io, kind: VolumeSnapshot, name: {{ . }}}
+  {{- end }}
   storageClassName: {{ .Values.disk.class }}
   accessModes: [ReadWriteOncePod]
   resources:
@@ -136,6 +141,6 @@ spec:
           {{- include "packages.pulp" (dict "root" $ "name" "worker") | nindent 10 }}
       volumes:
         - name: data
-          persistentVolumeClaim: {claimName: packages}
+          persistentVolumeClaim: {claimName: {{ .Values.disk.name }}}
         - name: tmp
           emptyDir: {sizeLimit: 1Gi}
