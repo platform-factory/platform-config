@@ -2,7 +2,7 @@
 
 This chart runs [Trivy Operator](https://github.com/aquasecurity/trivy-operator), which checks the images that run in a cluster for known flaws. A build can check an image only on the day it's made. This check runs every day, so it also finds flaws that became known later, and it covers images that others made, such as Argo CD.
 
-It reports only flaws that are high or critical and have a fix. It changes nothing and blocks nothing.
+It reports only flaws that are high or critical and have a fix. It changes nothing and blocks nothing. An [alert](../security/) sends an email when an image has a new flaw.
 
 An environment has no scanner until [`values.yaml`](../dev/values.yaml) names a commit for it.
 

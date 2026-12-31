@@ -1,0 +1,18 @@
+{
+  "displayName": "A running image has a new serious flaw",
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "More high or critical flaws than in the last two days",
+      "conditionPrometheusQueryLanguage": {
+        "query": "(sum by (image_repository) (max by (image_repository, severity) (trivy_image_vulnerabilities)) > 0) unless (sum by (image_repository) (max by (image_repository, severity) (trivy_image_vulnerabilities)) <= sum by (image_repository) (max by (image_repository, severity) (max_over_time(trivy_image_vulnerabilities[2d] offset 1h))))",
+        "duration": "0s",
+        "evaluationInterval": "300s"
+      }
+    }
+  ],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The image scanner knows more serious flaws in **${metric.label.image_repository}** than it did in the last two days. It now has ${metric.label.value} high or critical flaws that a newer version fixes.\n\nSomeone found a new flaw, or a new version of the image brought one. An image that is new in the cluster also counts.\n\nTo see them, run `kubectl get vulnerabilityreports -A -o wide`. [Image scanner](https://github.com/platform-factory/platform-config/tree/main/fleet/trivy) says how to read one report. To fix them, use a newer version of the image.\n\nThis alert closes by itself after about an hour. That doesn't mean that the flaw is gone."
+  }
+}
