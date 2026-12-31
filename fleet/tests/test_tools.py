@@ -113,6 +113,7 @@ class Tools(unittest.TestCase):
                 with self.subTest(name):
                     queue = exporter["sending_queue"]
                     self.assertEqual((queue["sizer"], queue["block_on_overflow"]), ("bytes", True))
+                    self.assertEqual(queue["num_consumers"], 1)  # Loki refuses old lines that come after new ones.
                     self.assertLessEqual(queue["batch"]["max_size"], 1_000_000)  # Loki's own form of a request is larger.
 
     def test_nobody_sends_until_their_own_line_says_so(self):
