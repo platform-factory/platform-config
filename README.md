@@ -2,7 +2,7 @@
 
 Every workload cluster follows the same rules, and a team can't loosen them from its own repository. This repository holds those rules. Each cluster runs its own Argo CD, which reads the [fleet chart](fleet/) and creates the team namespaces, network limits, and image checks.
 
-Each service chooses its image. The [`platform-apps`](https://github.com/platform-factory/platform-apps) repository lists services and their [release paths](fleet/README.md#environments-and-paths). The service repository names the image in `k8s/ENVIRONMENT_FOLDER/WORKLOAD/values.yaml`. For example, Hello World uses the `dev`, `staging`, and `prod` folders. The shared tools use `sharednp` and `sharedprd`. For the whole path, see [How a release moves](https://github.com/platform-factory/platform-factory/blob/main/docs/design/workload-delivery.md#how-a-release-moves).
+Each service chooses its image. The [`platform-apps`](https://github.com/platform-factory/platform-apps) repository lists services and their [release paths](fleet/README.md#environments-and-paths). The service repository names the image in `k8s/ENVIRONMENT_FOLDER/WORKLOAD/values.yaml`, where `ENVIRONMENT_FOLDER` is the environment's short folder name and `WORKLOAD` is the workload's name. For example, Hello World uses the `dev`, `staging`, and `prod` folders. The shared tools use `sharednp` and `sharedprd`. For the whole path, see [How a release moves](https://github.com/platform-factory/platform-factory/blob/main/docs/design/workload-delivery.md#how-a-release-moves).
 
 The following table shows where to find each task or topic:
 
@@ -31,6 +31,6 @@ Before the first sync of a fork, do the following:
 
 Before you open a pull request, [run the checks offline](fleet/README.md#verify). A successful render gives nobody permission to deploy.
 
-For more information about the controls that apply to a workload, see [Who can change what](https://github.com/platform-factory/platform-factory/blob/main/docs/security.md)
+For more information about the controls that apply to a workload, see [Who can change what](https://github.com/platform-factory/platform-factory/blob/main/docs/security.md).
 
 [Platform Factory](https://github.com/platform-factory/platform-factory) · [Apache 2.0](LICENSE) · [Attribution](NOTICE) · [Citation](CITATION.cff)

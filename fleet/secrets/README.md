@@ -12,7 +12,7 @@ The installation has the following access and exposure:
 - Both Services use `ClusterIP`.
 - There is no ingress or grant to all authenticated users.
 
-Keep control of the Application and project with platform operators, because the project can install cluster role-based access control (RBAC). The Orders workload project still admits only Deployments and Services, and its admission policy blocks secret consumption by Hello World. A separate review must authorize any workload secret delivery.
+Keep control of the Application and project with platform operators, because together they can install cluster-wide role-based access control (RBAC) objects. The Orders workload project still admits only Deployments and Services, and its admission policy blocks secret consumption by Hello World. A separate review must authorize any workload secret delivery.
 
 ## Check the artifacts locally
 

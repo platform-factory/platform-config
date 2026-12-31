@@ -17,14 +17,14 @@ This page uses the following Argo CD terms:
 - *ApplicationSet*: an object that makes Applications from a list. Here, it makes one for each file that it finds.
 - *Sync*: to make the cluster match Git.
 
-Each cluster has a root Application, `workload-root`, which renders the fleet chart at one reviewed commit. That commit is the cluster's *pin*. Among other things, the chart makes one ApplicationSet, `services`, which starts the following sequence. On this page, uppercase words inside a name, such as `DOMAIN` and `SERVICE`, stand for your own values:
+Each cluster has a root Application, `workload-root`, which renders the fleet chart at one reviewed commit. That commit is the cluster's *pin*. Among other things, the chart makes one ApplicationSet, `services`, which starts the following sequence. On this page, uppercase words inside a name, such as `DOMAIN` and `SERVICE`, stand for your own values. `WORKLOAD_REGISTRY` and `GIT_OWNER` are the values of the `workloadRegistry` and `gitOwner` settings:
 
 1. The ApplicationSet reads `DOMAIN/SERVICE.yaml` on the `main` branch of `platform-apps`, for approved domains only.
 2. For each file, it makes an Application, `service-DOMAIN-SERVICE`.
 3. That Application renders the [`fleet/service`](service/) chart with the file, at the commit named by `serviceRevision`.
 4. For each workload in the file, the chart makes an identity (a ServiceAccount in namespace `DOMAIN`), an AppProject, and an Application.
 
-A *workload* is a part of a service that runs on its own, such as a web server, a worker, or a job. In the cluster, a workload that has the same name as its service uses the plain name, such as `hello-world`. Any other workload is `SERVICE--WORKLOAD`, such as `checkout--api`. No service or workload name can contain two hyphens in a row, so the part before `--` is always the service. The AppProject and the Application are named `DOMAIN-NAME`, such as `orders-checkout--api`.
+A *workload* is a part of a service that runs on its own, such as a web server, a worker, or a job. In the cluster, a workload that has the same name as its service uses the plain name, such as `hello-world`. Any other workload is `SERVICE--WORKLOAD`, such as `checkout--api`. No service or workload name can contain two hyphens in a row, so the part before `--` is always the service. The AppProject and the Application are named `DOMAIN-NAME_IN_CLUSTER`, such as `orders-checkout--api`.
 
 Each workload's Application deploys one folder from the service's own repository: `k8s/ENVIRONMENT_FOLDER/WORKLOAD`. An environment outside the service's path gets nothing new, and neither does any environment after the file says `state: retired`.
 
@@ -66,7 +66,7 @@ To change the order, publish the next version, such as `reference@2`. Each servi
 
 Move every cluster's pin before the first file names a new path. The `platform-apps` check reads the paths on `main`, but each cluster knows only the paths at its own pin. Until its pin moves, a cluster keeps running what it has and shows an error on that service.
 
-Every environment except development needs its own `values-NAME.yaml` file beside `values.yaml`, with the environment's name as `releaseEnvironment`. Without that file, the environment's cluster doesn't start.
+Every environment except development needs its own `values-ENVIRONMENT_NAME.yaml` file beside `values.yaml`, with the environment's name as `releaseEnvironment`. Without that file, the environment's cluster doesn't start.
 
 The list in `values.yaml` creates no cluster. The `platform-management` repository does. For every step, see [Add an environment](https://github.com/platform-factory/platform-management#add-an-environment).
 
@@ -86,7 +86,7 @@ allowances:
     loki: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector]}
 ```
 
-The service asks for storage in its own repository, in `resources/FOLDER/storage.yaml`. Each line names one of the service's workloads:
+The service asks for storage in its own repository, in `resources/ENVIRONMENT_FOLDER/storage.yaml`. Each line names one of the service's workloads:
 
 ```yaml
 disks:
@@ -176,7 +176,7 @@ The following table shows the values file, service folder, and project suffix fo
 | `production` | [`values-production.yaml`](dev/values-production.yaml) | `k8s/prod` | `-prod-platform` |
 | `shared-nonprod` | [`values-shared-nonprod.yaml`](dev/values-shared-nonprod.yaml) | `k8s/sharednp` | `-sharednp-platform` |
 | `shared-prod` | [`values-shared-prod.yaml`](dev/values-shared-prod.yaml) | `k8s/sharedprd` | `-sharedprd-platform` |
-| Any other | `values-NAME.yaml` | `k8s/FOLDER` | `-FOLDER-platform` |
+| Any other | `values-ENVIRONMENT_NAME.yaml` | `k8s/ENVIRONMENT_FOLDER` | `-ENVIRONMENT_FOLDER-platform` |
 
 A domain project replaces the final `platform` suffix with its domain name. A mismatched environment, project, or environment file fails rendering. The management installer selects the file by the environment's name. In each file, keep `releaseEnvironment` matching the environment, and keep the retired `controllerRevision` field empty. Startup of optional controllers is independent of which services run.
 
