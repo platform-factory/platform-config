@@ -1,6 +1,8 @@
 # Workload cluster placement
 
-The [fleet chart](dev/) is shared across environments. It selects no add-on by default. The services it runs are listed in [platform-apps](https://github.com/platform-factory/platform-apps), one file each. In a fork, make your own platform-apps and set `workloadRegistry`, `serviceRevision` and, if you want others, [the environments and paths](#environments-and-paths) in [values.yaml](dev/values.yaml). Production uses the same chart and rules as staging.
+The [fleet chart](dev/) is shared across environments. [platform-apps](https://github.com/platform-factory/platform-apps) lists the services it runs, one file per service.
+
+**Before the first sync of a fork**, use your own platform-apps and set `workloadRegistry`, `serviceRevision` and [the environments and paths](#environments-and-paths) in [values.yaml](dev/values.yaml). The supplied settings enable [machine-level log and metric collection](#shared-observability-tools). Configure your own destination or turn collection off first.
 
 ## How a service gets here
 
@@ -30,6 +32,8 @@ environments:
   development: {folder: dev, production: false}
   staging: {folder: staging, production: false}
   production: {folder: prod, production: true}
+  shared-nonprod: {folder: sharednp, production: false}
+  shared-prod: {folder: sharedprd, production: true}
 paths:
   reference@1: [development, staging, production]
   shared@1: [shared-nonprod, shared-prod]
@@ -45,7 +49,7 @@ A path is the order in which a release goes through environments. A service name
 
 In a fork without a staging or production environment, leave `values-staging.yaml` and `values-production.yaml` where they are. No cluster reads them, but the tests do.
 
-The optional secret delivery and telemetry charts still know only `development`, `staging` and `production`. Teach them before you use them in an environment with another name.
+The optional secret delivery and application telemetry charts still know only `development`, `staging` and `production`. Teach them before you use them in an environment with another name.
 
 ## Disks and buckets
 
@@ -111,7 +115,7 @@ approvedDomains:
     bindings: []
 ```
 
-Each approved domain must have an explicit list of bindings, which may be empty. A binding no longer selects a service. Secret delivery and telemetry still read it, so **a new service gets no secrets or telemetry yet**. The chart makes no controller Application unless `controllers` is set, and no secret rule unless a binding has `secretNames`. A binding contains the service's name, profile, numeric repository ID as a string, exact `owner/name` repository, registry revision and registration revision. Each revision is a full commit. The chart rejects foreign origins and mixed registry snapshots.
+Each approved domain must have an explicit list of bindings, which may be empty. A binding no longer selects a service. The optional secret delivery and application telemetry rules still read bindings. With an empty list, a new service has no secret grants or application telemetry configured here. The [machine-level collector](#shared-observability-tools) can still read its logs. The optional controllers require `controllers`, and a secret rule requires `secretNames` in a binding. A binding contains the service's name, profile, numeric repository ID as a string, exact `owner/name` repository, registry revision and registration revision. Each revision is a full commit. The chart rejects foreign origins and mixed registry snapshots.
 
 The chart refuses these domain names. One refused name stops the cluster's whole root from rendering.
 
@@ -120,13 +124,15 @@ The chart refuses these domain names. One refused name stops the cluster's whole
 - anything starting with `kube-`, `gke-`, `cnrm-`, `istio-`, `kgateway-` or `platform-`
 - anything over 40 characters, or not lowercase words of letters and digits joined by single hyphens, starting with a letter
 
-Service repositories, platform-apps and platform-config all live under `https://github.com/<gitOwner>/`. The root and each controller need a reviewed revision and a manual sync. An `http` or `worker` service [follows its own main branch](#follow-main) and syncs by itself. Credentials for private reads and trust in the reviewed source must be supplied separately. Rendering exercises neither.
+Service repositories, platform-apps and platform-config all live under `https://github.com/<gitOwner>/`. Manually sync the root and the optional controllers at reviewed revisions. An `http` or `worker` workload [follows its own main branch](#follow-main) and syncs by itself. The [service registration check](https://github.com/platform-factory/platform-apps/blob/main/scripts/check_apps.py) requires a public service repository. Supply credentials separately for any private platform sources. Rendering does not check read access.
 
 | Management environment | Additional Helm value file | Service folder | Platform project suffix |
 |---|---|---|---|
 | development | None, use [values.yaml](dev/values.yaml) | `k8s/dev` | `-dev-platform` |
 | staging | [values-staging.yaml](dev/values-staging.yaml) | `k8s/staging` | `-staging-platform` |
 | production | [values-production.yaml](dev/values-production.yaml) | `k8s/prod` | `-prod-platform` |
+| shared-nonprod | [values-shared-nonprod.yaml](dev/values-shared-nonprod.yaml) | `k8s/sharednp` | `-sharednp-platform` |
+| shared-prod | [values-shared-prod.yaml](dev/values-shared-prod.yaml) | `k8s/sharedprd` | `-sharedprd-platform` |
 | any other | `values-<name>.yaml` | `k8s/<folder>` | `-<folder>-platform` |
 
 A domain project replaces the final `platform` suffix with its domain name. A mismatched environment, project or environment file fails rendering. The management installer selects the file by the environment's name. In each file, keep `releaseEnvironment` matching the environment and the legacy `controllerRevision` empty. Startup of optional controllers is independent of which services run.
@@ -137,7 +143,7 @@ Adding a verified `groupEmail` on a domain binds only an observation role in tha
 
 ## Follow main
 
-An `http` or `worker` service runs what its own repository says. Add its file to platform-apps once, and later releases need no change there or here.
+An `http` or `worker` workload runs what its own repository says. Add its file to platform-apps once, and later releases need no change there or here.
 
 Argo CD watches the workload's folder, such as `k8s/dev/api`, on the service's `main` branch and applies every change. It also undoes manual edits in the cluster.
 
@@ -249,9 +255,9 @@ The first digest-pinned Orders releases and controller pin are historical. See [
 
 The installer and child root must leave pruning disabled. A change removing a declaration retains old resources, including an earlier group binding. Revoke grants explicitly on removal and verify effective access. For a group transfer, change the subject in place. To roll back a service, revert the change in its own repository.
 
-Once a second service runs, never move a cluster's pin back to a commit from before it read platform-apps. That commit's list and rules know only Hello World.
+With multiple services registered, never move a cluster's pin back to a commit from before it read platform-apps. That commit's list and rules know only Hello World.
 
-This chart does not install a service mesh, database or custom telemetry backend. The domain baseline permits only infrastructure egress. Optional collectors require scoped telemetry settings. Keep additional write grants out of application namespaces.
+This chart does not install a service mesh or database. The domain baseline permits only infrastructure egress. The [machine collector](#shared-observability-tools) runs separately from the [optional application telemetry gateway](observability/). Keep additional write grants out of application namespaces.
 
 ## Private traffic tests
 
@@ -273,7 +279,12 @@ The platform controllers render in wave 0 before dependent applications in wave 
 
 ## Shared observability tools
 
-An environment file can also name a commit for the log collector and the receiver, under `tools`. Only the two shared services environments have the setting. Other environments can send their logs and metrics there, each with its own line under `connection` in [values.yaml](dev/values.yaml). [The tools' own page](tools/README.md) says how. Loki, Mimir and Grafana are ordinary services.
+The [machine collector](tools/README.md) reads container logs and usage metrics on every node. It runs independently of the optional [application telemetry gateway](observability/), which receives data that applications send to it.
+
+- **Development, staging and production** send to `shared-prod`. For a new installation, set each sender's `connection.senders.<environment>.collector` to `""` in [values.yaml](dev/values.yaml) to leave it off. To send data, configure your own addresses, certificate, private connections and receiver before setting the collector commit.
+- **Shared nonproduction and shared production** each run a local collector. Shared production also runs the receiver. Review `tools` and `allowances` in [values-shared-nonprod.yaml](dev/values-shared-nonprod.yaml) and [values-shared-prod.yaml](dev/values-shared-prod.yaml). For a new installation without these components, omit the corresponding keys under `tools`. Loki, Mimir and Grafana are separate services. Review access and retention before collecting data.
+
+For an existing installation, clearing a sender's pin leaves the collector running. Follow the [shutdown instructions](tools/README.md#let-another-environment-send) as well.
 
 ## Container workloads
 
@@ -294,7 +305,7 @@ AppProjects restrict source, destination and resource kinds. The admission polic
 
 ## Watch the rules, and go back by itself
 
-The [platform checker](checker/) tests the rules above in a running cluster all the time. In production it can put back the last version that passed.
+The [platform checker](checker/) tests the rules in a running cluster and can send alerts. Automatic restore is a separate setting. [A development drill](checker/README.md#what-we-have-tried) restored the last passing version in 75 seconds. Production restore remains untested.
 
 ## Prove that admission is in effect
 

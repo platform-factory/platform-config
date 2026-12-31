@@ -1,6 +1,6 @@
 # Platform checker
 
-A small program in each cluster that tests the cluster's own rules every 30 seconds. If a new platform version breaks a rule in production, it can put the last working version back, once.
+The checker tests a cluster's admission rules every 30 seconds. In the reference deployment, development, staging and production have alerts configured. [Automatic restore](#restore) is off by default. The [development drill](#what-we-have-tried) tested it separately.
 
 ## What it does
 
@@ -29,9 +29,9 @@ With `restore: true`, a new version that fails is replaced by the last version t
 
 It never replaces the same version twice, not even after a restart. If someone tries that version again, it only alerts. It also only alerts when the version has passed before, because then the version is not the cause.
 
-**Everything on `workload-root` goes back together**: the rules, the list of services, the service chart and the public routes. The settings from management stay.
+**The checker [moves the fleet revision](checker.py) on `workload-root`.** When `publicRoutes` is present it moves the route chart revision with it. This restores the earlier fleet chart, admission rules and chart pins stored in that revision. Other settings from management stay in place. The [service registrations](../dev/templates/services.yaml) and [route files](../dev/templates/public.yaml) still follow `main` in `platform-apps` and `edge-config`. A restore does not revert those files or a release in a service repository.
 
-**Check a new version against what is running first.** If a new rule refuses a service that already runs, the checker sees a refused valid request and goes back within a minute or so. It does not wait for the service to catch up.
+**Check a new version against what is running first.** If a new rule refuses a valid request for a target, the checker reports a failure after three consecutive wrong answers. It can restore a previous version only with `restore: true`. It does not wait for the service to catch up.
 
 **Before you move a cluster to a new version, make sure the version it runs now can still read what is on `main`.** For example, a version from before a file format changed cannot be restored.
 
@@ -71,7 +71,7 @@ On 31 December 2026 (UTC), in development on GKE:
 - **A bad version.** One rule refused every Deployment. The checker put the earlier version back and tested it in 75 seconds. Hello World's pod did not restart. Both emails arrived.
 - **A silent checker.** The email came, and nothing was restored. Short restarts did not raise it.
 
-Not tried yet: a restore in production, where the public routes move back too.
+A production restore remains untested. Check that the earlier fleet chart can still render the current public routes before enabling it.
 
 ## After a restore
 
