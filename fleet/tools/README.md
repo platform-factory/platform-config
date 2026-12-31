@@ -2,7 +2,7 @@
 
 They bring logs and metrics to the [shared services environments](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0038-two-shared-services-environments.md). [ADR-0039](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0039-observability-tools.md) says why it looks like this, and [ADR-0040](https://github.com/platform-factory/platform-factory/blob/main/docs/adr/0040-private-connection-to-shared-prod.md) how other environments send to it.
 
-**Only `shared-nonprod` uses the collector.** The receiver, and the connection from other environments, have run only on a throwaway local cluster.
+**In use in the two shared environments.** No other environment sends yet.
 
 | Tool | What it does | Where its data is |
 |---|---|---|

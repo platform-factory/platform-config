@@ -170,7 +170,7 @@ class Published(unittest.TestCase):
                 for domain in {domain for file in files for domain in yaml.safe_load(file.read_text()).get("allowances", {})}:
                     project = orders["projectId"].removesuffix("orders") + domain
                     values["approvedDomains"].append(orders | {"name": domain, "projectId": project, "ownerGroup": domain + "-engineering"})
-                root = template(CHART, values, files=files)
+                root = template(CHART, values, files=files, as_it_is=True)
                 self.assertEqual(len(select(root, "Gateway")), int(row["production"]))
 
     def test_the_chart_publishes_paths_it_can_render(self):
