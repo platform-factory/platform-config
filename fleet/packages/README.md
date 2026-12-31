@@ -54,17 +54,20 @@ TWINE_USERNAME=__token__ TWINE_PASSWORD="$token" twine upload --non-interactive 
   --repository-url http://packages.platform-packages:24817/pypi/python-own/legacy/ dist/*
 ```
 
-Publishing works only on the `main` branch, after a push or when a person starts the workflow. A job can add new files. It can't replace or delete a file, so a fix needs a new version.
+Publishing works only on the `main` branch, after a push or when a person starts the workflow. A job can add new files to the list. It can't replace, change, or delete one, so a fix needs a new version.
+
+Twine finishes before Pulp puts the file in the list. To make sure that it worked, look for the new version there a few seconds later.
 
 ## Limits
 
 Know the following limits before you rely on the package server:
 
-- **Any runner job can read the list of `python-own`**: the names, versions, file names, and checksums. Pulp protects the files and their descriptions, not the list.
+- **Any runner job can read the list of `python-own`**: each file's name, version, size, checksum, upload time, and required Python version. Pulp protects the files and their descriptions, not the list.
+- **Everyone who can publish shares one list.** A repository can add a file to another repository's package, or even to a version that exists, and pip might prefer that file. Name only repositories that you trust, and install with [checksums](https://pip.pypa.io/en/stable/topics/secure-installs/).
 - **Traffic inside the cluster isn't encrypted.** A job's token crosses the cluster network as plain text. The token is valid for minutes, and only for that environment's package server.
 - **It's slower than pypi.org.** On our runner, 90 files took 46 seconds from the package server and 10 seconds from pypi.org.
 - **It runs as one copy.** During a release or a machine change, jobs can't install packages for about a minute.
-- **Nothing removes old copies.** Watch the disk, and make it larger when it fills up.
+- **Nothing removes old copies, and nothing warns you.** Every download of a new public package uses some of the disk. When the disk is full, Pulp and its database stop. Check it with `kubectl -n platform-packages exec deploy/packages -c worker -- df -h /data`. To make it larger, raise `disk.size` in [`values.yaml`](values.yaml), merge, and move `revision`. A disk can't shrink.
 
 ## Turn the package server on
 
@@ -128,7 +131,9 @@ A restore makes a second disk from a snapshot, and leaves the first one alone. E
    kubectl -n platform-packages get volumesnapshots
    ```
 
-2. In the environment's file, under `packages`, add the following line. To undo an upgrade too, put back the earlier `revision`.
+   Under `READYTOUSE`, it must say `true`. The current server stops before the new one starts, so with a wrong name you have no server.
+
+2. In the environment's file, under `packages`, add the following line. To undo an upgrade too, put back the earlier `revision`. If that revision has a smaller `disk.size` than the snapshot, Google refuses it, so raise the size in a new commit instead.
 
    ```yaml
      disk: {name: packages-NUMBER, snapshot: SNAPSHOT}
@@ -136,10 +141,10 @@ A restore makes a second disk from a snapshot, and leaves the first one alone. E
 
    Replace the following:
 
-   - `NUMBER`: a number that you haven't used before, such as `2`
+   - `NUMBER`: a number that you haven't used before, such as `2`. After a failed try, use a new one, because Kubernetes can't change where a disk came from.
    - `SNAPSHOT`: the name of the snapshot
 
 3. Merge, move the cluster's pin, and sync `workload-root`. The server restarts on the second disk.
 4. Install and publish from a job.
 
-Keep the line in the file. Without it, the server goes back to the first disk. When you no longer need the first disk, delete it by hand, in Kubernetes and then in Google Cloud.
+Keep the line in the file, with the same snapshot name, even after the snapshot is gone. Without the line, the server goes back to the first disk. When you no longer need the first disk, delete it by hand: first the PersistentVolumeClaim, then its PersistentVolume, and then the disk in Google Cloud.
