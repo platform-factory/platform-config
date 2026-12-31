@@ -11,3 +11,8 @@ allowances:
 tools:
   collector: "672a0b742aa6f4a21e8c118a6fbf9d4c05563658"
   receiver: "378736e4302807264d4c7608fcd102d448591347"
+
+# Our own GitHub runners. The range holds the private address of this cluster's API.
+runners:
+  revision: "4cbe0021d58dae8b2dde58610b6a8c9a641a72fc"
+  api: 172.25.255.240/28
