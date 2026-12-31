@@ -1,0 +1,77 @@
+# fleet/dev/templates/runners.yaml adds what differs between environments: the GitHub
+# organization, the runner group and the name that a job asks for.
+# To upgrade, see README.md. GitHub stops giving jobs to a runner that is 63 days behind.
+controller:
+  fullnameOverride: controller
+  namespaceOverride: platform-runners
+  serviceAccount: {name: controller}
+  image:
+    tag: 0.15.1@sha256:4b51a20db717b194e2f3fa96cfe2ddcb21602811f79053c75fd1a383517b9f90
+  flags:
+    logLevel: info
+    # Only this namespace, so the controller needs no rights over the whole cluster.
+    watchSingleNamespace: cicd
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile: {type: RuntimeDefault}
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: {drop: [ALL]}
+set:
+  namespaceOverride: cicd
+  # The GitHub App's ID, installation and key. A person makes this Secret by hand.
+  githubConfigSecret: github-app
+  controllerServiceAccount: {name: controller, namespace: platform-runners}
+  # One runner takes the whole memory budget of the cicd domain.
+  minRunners: 0
+  maxRunners: 1
+  # The part that asks GitHub for jobs.
+  listenerTemplate:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: listener
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+  # The runner itself. It does one job and is deleted.
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: runner}
+    spec:
+      serviceAccountName: runner
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: runner
+          image: ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
+          command: [/home/runner/run.sh]
+          resources:
+            requests: {cpu: 500m, memory: 2Gi, ephemeral-storage: 1Gi}
+            limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 10Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: work, mountPath: /home/runner/_work}
+      volumes:
+        - name: work
+          emptyDir: {sizeLimit: 8Gi}
