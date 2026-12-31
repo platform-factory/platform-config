@@ -66,7 +66,8 @@ set:
           command: [/home/runner/run.sh]
           resources:
             requests: {cpu: 450m, memory: 2Gi, ephemeral-storage: 1Gi}
-            limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 10Gi}
+            # Half of the machine. With all of it, a busy job starved Argo CD, which was then restarted.
+            limits: {cpu: "1", memory: 2Gi, ephemeral-storage: 10Gi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}

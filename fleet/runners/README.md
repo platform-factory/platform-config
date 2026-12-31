@@ -27,7 +27,7 @@ Use `shared-prod` for real work. The `shared-nonprod` runners are for testing a 
 A job can do the following:
 
 - Run scripts, tests, and actions written in JavaScript, as a user without `sudo`.
-- Use up to 2 CPUs, 2 GiB of memory, and 8 GiB of disk space for its files.
+- Use up to 1 CPU, 2 GiB of memory, and 8 GiB of disk space for its files.
 - Open HTTPS connections to any public address.
 
 A job can't do the following:
