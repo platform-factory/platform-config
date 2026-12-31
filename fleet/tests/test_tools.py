@@ -104,6 +104,17 @@ class Tools(unittest.TestCase):
                 message = template(FLEET / "dev", values(**change), files=[FLEET / "dev/values-shared-nonprod.yaml"], invalid=True)
                 self.assertRegex(message, "tools")
 
+    def test_a_burst_of_logs_is_cut_into_pieces_that_loki_takes(self):
+        """Loki refuses a request above 4 MB for ever. And what does not fit in the queue waits. It is not dropped."""
+        for docs in (self.charts["collector"], charts(sending())["collector"]):
+            settings = config(docs, "collector")
+            self.assertNotIn("batch", settings["processors"])  # It counts lines, whatever their size.
+            for name, exporter in settings["exporters"].items():
+                with self.subTest(name):
+                    queue = exporter["sending_queue"]
+                    self.assertEqual((queue["sizer"], queue["block_on_overflow"]), ("bytes", True))
+                    self.assertLessEqual(queue["batch"]["max_size"], 1_000_000)  # Loki's own form of a request is larger.
+
     def test_nobody_sends_until_their_own_line_says_so(self):
         quiet = {name: sender | {"collector": ""} for name, sender in SENDERS.items()}
         for name in SENDERS:

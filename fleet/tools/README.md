@@ -65,7 +65,7 @@ To go back, name the earlier commit. Read the tool's release notes first: some v
 
 ## Limits
 
-- **Collectors keep trying for about five minutes** when Loki, Mimir or the receiver is away. Then they drop data.
+- **Collectors keep trying for about five minutes** when Loki, Mimir or the receiver is away. Then they drop what they were sending and go on with the next. Lines they have not read yet wait in their files on the machine, until Kubernetes replaces those files.
 - **Loki and Mimir believe the environment name on each request.** Network rules let only Grafana, the collector and the receiver connect.
 - **If the receiver starts while Google's page with the public keys is away, it refuses everybody.** Senders do not try again after a refusal, so what they send in that time is lost. It accepts them again by itself when the page is back.
 - **The receiver knows the cluster, not the program.** Any program in `development` that reaches the private address can send as `development`, but never as another environment. The domains' network rules keep our services away from that address.

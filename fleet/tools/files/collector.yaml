@@ -27,24 +27,29 @@ receivers:
     metric_groups: [node, pod, container]
 processors:
   memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
-  batch: {}
+{{- /* Loki takes at most 4 MB at once, and answers a larger request the same way for ever. So limit the size, not the
+number of lines. When the queue is full, reading waits: the lines stay in their files. */}}
+{{- define "queue" }}{sizer: bytes, queue_size: 30000000, block_on_overflow: true, batch: {flush_timeout: 1s, min_size: 500000, max_size: 1000000}}{{ end }}
 exporters:
   {{- with .Values.sendTo }}
   otlphttp:
     endpoint: {{ .url }}
     auth: {authenticator: bearertokenauth}
     tls: {ca_file: /config/receiver.crt, server_name_override: {{ .name }}, min_version: "1.3"}
+    sending_queue: {{ template "queue" }}
   {{- else }}
   otlphttp/logs:
     endpoint: http://loki.observe.svc.cluster.local/otlp
     headers: {X-Scope-OrgID: {{ .Values.environment }}}
+    sending_queue: {{ template "queue" }}
   otlphttp/metrics:
     endpoint: http://mimir.observe.svc.cluster.local/otlp
     headers: {X-Scope-OrgID: {{ .Values.environment }}}
+    sending_queue: {{ template "queue" }}
   {{- end }}
 {{- $away := not (empty .Values.sendTo) }}
 service:
   extensions: [health_check, file_storage{{ if $away }}, bearertokenauth{{ end }}]
   pipelines:
-    logs: {receivers: [filelog], processors: [memory_limiter, batch], exporters: [{{ ternary "otlphttp" "otlphttp/logs" $away }}]}
-    metrics: {receivers: [kubeletstats], processors: [memory_limiter, batch], exporters: [{{ ternary "otlphttp" "otlphttp/metrics" $away }}]}
+    logs: {receivers: [filelog], processors: [memory_limiter], exporters: [{{ ternary "otlphttp" "otlphttp/logs" $away }}]}
+    metrics: {receivers: [kubeletstats], processors: [memory_limiter], exporters: [{{ ternary "otlphttp" "otlphttp/metrics" $away }}]}
