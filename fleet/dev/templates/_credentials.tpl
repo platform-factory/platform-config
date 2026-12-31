@@ -32,6 +32,28 @@
 {{- end }}
 {{- end -}}
 
+{{/* For a domain with disks. Takes the domain and the services that may have one. */}}
+{{- define "fleet.ownDisk" -}}
+- expression: >-
+    has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+    (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
+    variables.pod.containers.all(c,
+      (!has(c.envFrom) || c.envFrom.size() == 0) &&
+      (!has(c.env) || c.env.all(e, !has(e.valueFrom))) &&
+      (!has(c.volumeDevices) || c.volumeDevices.size() == 0))
+  message: No credentials and no values from sibling resources.
+- expression: >-
+    ((!has(variables.pod.volumes) || variables.pod.volumes.size() == 0) ||
+     (object.metadata.name.split("--")[0] in {{ .services | toJson }} &&
+      variables.pod.volumes.size() == 1 &&
+      variables.pod.volumes.all(v, has(v.persistentVolumeClaim) &&
+        v.persistentVolumeClaim.claimName == object.metadata.name) &&
+      variables.pod.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m,
+        m.mountPath == "/data" && !has(m.subPath) && !has(m.subPathExpr) && !has(m.mountPropagation))) &&
+      object.spec.replicas <= 1 && object.spec.strategy.type == "Recreate"))
+  message: Only a workload's own disk, at /data, with one copy, and only if allowances gives its service one.
+{{- end -}}
+
 {{- define "fleet.podCredentials" }}
 ---
 apiVersion: admissionregistration.k8s.io/v1

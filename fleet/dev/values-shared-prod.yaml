@@ -1,4 +1,11 @@
 releaseEnvironment: shared-prod
 controllerRevision: ""
-# The commit of this repository that runs each shared tool. See fleet/tools. None is on yet.
+# What a service may have beyond the standard. It still asks for its disk and bucket in its own repository.
+# "callers" are the only workloads that may connect to it. See "Disks and buckets" in ../README.md.
+allowances:
+  observe:
+    loki: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector, platform-receiver/receiver]}
+    mimir: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector, platform-receiver/receiver]}
+    grafana: {disk: true}
+# The commit of this repository that runs the collector and the receiver. See ../tools. None is on yet.
 tools: {}

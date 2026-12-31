@@ -36,10 +36,10 @@ exporters:
     tls: {ca_file: /config/receiver.crt, server_name_override: {{ .name }}, min_version: "1.3"}
   {{- else }}
   otlphttp/logs:
-    endpoint: http://loki.observe.svc.cluster.local:3100/otlp
+    endpoint: http://loki.observe.svc.cluster.local/otlp
     headers: {X-Scope-OrgID: {{ .Values.environment }}}
   otlphttp/metrics:
-    endpoint: http://mimir.observe.svc.cluster.local:8080/otlp
+    endpoint: http://mimir.observe.svc.cluster.local/otlp
     headers: {X-Scope-OrgID: {{ .Values.environment }}}
   {{- end }}
 {{- $away := not (empty .Values.sendTo) }}

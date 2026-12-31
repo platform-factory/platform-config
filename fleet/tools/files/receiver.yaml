@@ -23,12 +23,12 @@ exporters:
   {{- range .Values.accepts }}
   # No queue and no second try here. A sender hears "done" only when the data is stored, and tries again itself.
   otlphttp/logs-{{ .environment }}:
-    endpoint: http://loki.observe.svc.cluster.local:3100/otlp
+    endpoint: http://loki.observe.svc.cluster.local/otlp
     headers: {X-Scope-OrgID: {{ .environment }}}
     sending_queue: {enabled: false}
     retry_on_failure: {enabled: false}
   otlphttp/metrics-{{ .environment }}:
-    endpoint: http://mimir.observe.svc.cluster.local:8080/otlp
+    endpoint: http://mimir.observe.svc.cluster.local/otlp
     headers: {X-Scope-OrgID: {{ .environment }}}
     sending_queue: {enabled: false}
     retry_on_failure: {enabled: false}

@@ -1,14 +1,14 @@
 {{- /*
-The shared observability tools. An environment gets one only by naming a commit of this repository, whose
-fleet/tools chart runs it. Each tool has its own commit, so one can be upgraded or put back without
-touching the others.
+The two platform programs that move logs and metrics. An environment gets one only by naming a commit of
+this repository, whose fleet/tools chart runs it. Each has its own commit, so one can be upgraded or put
+back without touching the other.
 
-An environment either stores or sends. One that stores names its tools under "tools". One that sends has a
-line under "connection", and gets only a collector, which sends everything to the receiver there.
+An environment either stores or sends. One that stores names them under "tools", next to Loki, Mimir and
+Grafana, which are ordinary services in the observe domain. One that sends has a line under "connection",
+and gets only a collector, which sends everything to the receiver there.
 
-Loki, Mimir and Grafana run in the observe domain. The collector reads files on the machines and the
-receiver has a private address, which no domain may do. Each has a namespace of its own and a rule that
-allows only that.
+The collector reads files on the machines and the receiver has a private address, which no service may do.
+Each has a namespace of its own and a rule that allows only that.
 */ -}}
 {{- $env := .Values.environment }}
 {{- $tools := deepCopy (.Values.tools | default dict) }}
@@ -39,15 +39,8 @@ allows only that.
 {{- $observe := dict }}
 {{- range $.Values.approvedDomains }}{{ if eq .name "observe" }}{{ $observe = . }}{{ end }}{{ end }}
 {{- if not (or $observe $sendTo) }}{{ fail "tools need the observe domain" }}{{ end }}
-{{- $own := list "collector" "receiver" }}
-{{- $names := list }}
 {{- range $tool, $revision := . }}
-  {{- if not (has $tool $own) }}{{ $names = append $names $tool }}{{ end }}
-{{- end }}
-{{- range $tool, $revision := . }}
-{{- $platform := has $tool $own }}
-{{- $app := printf "%s-%s" (ternary "platform" "observe" $platform) $tool }}
-{{- $namespace := ternary $app "observe" $platform }}
+{{- $app := printf "platform-%s" $tool }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -61,7 +54,7 @@ spec:
   sourceRepos:
     - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
   destinations:
-    - namespace: {{ $namespace }}
+    - namespace: {{ $app }}
       server: https://kubernetes.default.svc
   clusterResourceBlacklist:
     - {group: "*", kind: "*"}
@@ -69,14 +62,9 @@ spec:
     - {group: "", kind: ConfigMap}
     {{- if eq $tool "collector" }}
     - {group: apps, kind: DaemonSet}
-    {{- else if eq $tool "receiver" }}
+    {{- else }}
     - {group: "", kind: Service}
     - {group: apps, kind: Deployment}
-    {{- else }}
-    - {group: "", kind: ServiceAccount}
-    - {group: "", kind: Service}
-    - {group: apps, kind: StatefulSet}
-    - {group: networking.k8s.io, kind: NetworkPolicy}
     {{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -97,12 +85,6 @@ spec:
       valuesObject:
         tool: {{ $tool }}
         environment: {{ $env }}
-        {{- if has $tool (list "loki" "mimir") }}
-        bucket: {{ $observe.projectId }}-{{ $tool }}
-        {{- end }}
-        {{- if eq $tool "grafana" }}
-        shows: {{ prepend (hasKey $tools "receiver" | ternary (keys $senders | sortAlpha) list) $env | toJson }}
-        {{- end }}
         {{- if and $sendTo (eq $tool "collector") }}
         sendTo: {{ $sendTo | toJson }}
         {{- end }}
@@ -113,65 +95,12 @@ spec:
         {{- end }}
   destination:
     server: https://kubernetes.default.svc
-    namespace: {{ $namespace }}
+    namespace: {{ $app }}
   syncPolicy:
     automated:
       selfHeal: true
     syncOptions:
       - FailOnSharedResource=true
-{{- end }}
-{{- if $names }}
----
-# The domain's other rules allow only our own services, as Deployments. This is the one way in for a tool.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: statefulsets.observe.platform.thecloudgeek.io
-  annotations:
-    argocd.argoproj.io/sync-wave: "-4"
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["apps"]
-        apiVersions: ["v1"]
-        operations: ["CREATE", "UPDATE"]
-        resources: ["statefulsets"]
-  variables:
-    - name: pod
-      expression: object.spec.template.spec
-  validations:
-    - expression: >-
-        object.metadata.name in {{ $names | toJson }} &&
-        variables.pod.serviceAccountName == object.metadata.name &&
-        variables.pod.containers.size() == 1 &&
-        (!has(variables.pod.initContainers) || variables.pod.initContainers.size() == 0) &&
-        variables.pod.containers[0].image.startsWith("docker.io/grafana/" + object.metadata.name + ":") &&
-        variables.pod.containers[0].image.matches("^[^@]+@sha256:[0-9a-f]{64}$")
-      message: Only the approved tools run here, each as itself and from its own exact image.
-    - expression: >-
-        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
-        variables.pod.volumes.all(v, has(v.configMap) || has(v.emptyDir)) &&
-        (!has(variables.pod.containers[0].envFrom) || variables.pod.containers[0].envFrom.size() == 0) &&
-        (!has(variables.pod.containers[0].env) || variables.pod.containers[0].env.all(e, !has(e.valueFrom)))
-      message: A tool gets its settings, scratch space and its own disk. No secrets and no cluster access.
-    - expression: >-
-        {{- include "fleet.ownApplication" "observe" | nindent 8 }}
-      message: Only this tool's own Argo CD Application may create or change it.
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: statefulsets.observe.platform.thecloudgeek.io
-  annotations:
-    argocd.argoproj.io/sync-wave: "-3"
-spec:
-  policyName: statefulsets.observe.platform.thecloudgeek.io
-  validationActions: [Deny]
-  matchResources:
-    namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: observe
 {{- end }}
 {{- if hasKey . "collector" }}
 ---

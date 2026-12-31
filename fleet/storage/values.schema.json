@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["platform"],
+  "additionalProperties": false,
+  "definitions": {
+    "name": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[a-z]([a-z0-9]*(-[a-z0-9]+)*)?$",
+      "$comment": "YAML reads these words as true, false or nothing.",
+      "not": {"enum": ["default", "y", "n", "yes", "no", "on", "off", "true", "false", "null"]}
+    },
+    "project": {"type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"}
+  },
+  "properties": {
+    "disks": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 5,
+      "propertyNames": {"$ref": "#/definitions/name"},
+      "additionalProperties": {"type": "string", "pattern": "^([1-9]|[1-4][0-9]|50)Gi$"}
+    },
+    "bucket": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 5,
+      "propertyNames": {"$ref": "#/definitions/name"},
+      "additionalProperties": {"enum": ["read", "write", "read-write", "read-write-delete"]}
+    },
+    "platform": {
+      "$comment": "Every key is required, so a request can never fill one in.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["part", "domain", "service", "allowed"],
+          "properties": {
+            "part": {"const": "disks"},
+            "domain": {"$ref": "#/definitions/name"},
+            "service": {"$ref": "#/definitions/name"},
+            "allowed": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["part", "domain", "service", "allowed", "folder", "location", "domainProject", "platformProject", "platformNumber"],
+          "properties": {
+            "part": {"const": "bucket"},
+            "domain": {"$ref": "#/definitions/name"},
+            "service": {"$ref": "#/definitions/name"},
+            "allowed": {"type": "boolean"},
+            "folder": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,16}$"},
+            "location": {"type": "string", "pattern": "^[a-z]+-[a-z]+[0-9]+$"},
+            "domainProject": {"$ref": "#/definitions/project"},
+            "platformProject": {"$ref": "#/definitions/project"},
+            "platformNumber": {"type": "string", "pattern": "^[1-9][0-9]{5,18}$"}
+          }
+        }
+      ]
+    }
+  }
+}

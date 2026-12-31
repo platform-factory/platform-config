@@ -16,7 +16,6 @@
         matchExpressions:
           - {key: app.kubernetes.io/name, operator: In, values: [loki, mimir]}
   ports:
-    - {protocol: TCP, port: 3100}
     - {protocol: TCP, port: 8080}
 {{- end -}}
 

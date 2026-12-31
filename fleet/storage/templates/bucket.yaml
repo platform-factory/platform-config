@@ -1,0 +1,53 @@
+{{- $p := .Values.platform }}
+{{- if and (eq $p.part "bucket") .Values.bucket }}
+{{- if not $p.allowed }}
+{{- fail (printf "%s/%s asks for a bucket, and its environment does not give it one" $p.domain $p.service) }}
+{{- end }}
+{{- $bucket := printf "%s-%s" $p.domainProject $p.service }}
+{{- /* Google's limit. */}}
+{{- if gt (len $bucket) 63 }}{{ fail (printf "%s has more than 63 characters" $bucket) }}{{ end }}
+{{- $roles := dict
+      "read" (list "objectViewer")
+      "write" (list "objectCreator")
+      "read-write" (list "objectViewer" "objectCreator")
+      "read-write-delete" (list "objectUser") }}
+# The service's own bucket. Nothing here ever deletes it.
+apiVersion: storage.cnrm.cloud.google.com/v1beta1
+kind: StorageBucket
+metadata:
+  name: {{ $bucket }}
+  namespace: environments
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+    cnrm.cloud.google.com/project-id: {{ $p.domainProject }}
+    cnrm.cloud.google.com/deletion-policy: abandon
+    cnrm.cloud.google.com/state-into-spec: absent
+spec:
+  resourceID: {{ $bucket }}
+  location: {{ $p.location | upper }}
+  storageClass: STANDARD
+  uniformBucketLevelAccess: true
+  publicAccessPrevention: enforced
+{{- range $workload, $access := .Values.bucket }}
+{{- $name := include "storage.workload" (dict "service" $p.service "workload" $workload) }}
+{{- range get $roles $access }}
+---
+# Only this workload, only in this bucket. Taking the line out of the request takes the access away.
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMPolicyMember
+metadata:
+  name: {{ printf "%s-%s-%s-%s" $p.folder $p.domain $name (. | lower) }}
+  namespace: environments
+  annotations:
+    cnrm.cloud.google.com/state-into-spec: absent
+spec:
+  resourceRef:
+    apiVersion: storage.cnrm.cloud.google.com/v1beta1
+    kind: StorageBucket
+    name: {{ $bucket }}
+  role: roles/storage.{{ . }}
+  member: principal://iam.googleapis.com/projects/{{ $p.platformNumber }}/locations/global/workloadIdentityPools/{{ $p.platformProject }}.svc.id.goog/subject/ns/{{ $p.domain }}/sa/{{ $name }}
+{{- end }}
+{{- end }}
+{{- end }}

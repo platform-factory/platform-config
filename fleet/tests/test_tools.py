@@ -1,15 +1,13 @@
-"""The shared observability tools: off unless asked for, pinned, and inside the limits of their namespace."""
+"""The collector and the receiver: off unless asked for, pinned, and each inside its own limits."""
 
-from collections import Counter
 from pathlib import Path
-import re
 import unittest
 
-from check import render_file, template
+from check import template
 import yaml
 
 FLEET = Path(__file__).resolve().parents[1]
-TOOLS = ("loki", "mimir", "grafana", "collector")
+TOOLS = ("collector",)
 PIN = "a" * 40
 CERTIFICATE = "-----BEGIN CERTIFICATE-----\nZXhhbXBsZQ==\n-----END CERTIFICATE-----\n"
 SETTINGS = yaml.safe_load((FLEET / "dev/values.yaml").read_text())
@@ -29,8 +27,8 @@ def root(**changes):
 
 
 def receiving(**changes):
-    """shared-prod, with every tool and the receiver."""
-    changes = {"environment": "shared-prod", "tools": dict.fromkeys((*TOOLS, "receiver"), PIN)} | changes
+    """shared-prod, with its own collector and the receiver."""
+    changes = {"environment": "shared-prod", "tools": dict.fromkeys(("collector", "receiver"), PIN)} | changes
     return template(FLEET / "dev", values("sharedprd", **changes), files=[FLEET / "dev/values-shared-prod.yaml"])
 
 
@@ -58,12 +56,6 @@ def named(docs, kind):
     return {doc["metadata"]["name"]: doc for doc in docs if doc["kind"] == kind}
 
 
-def amount(text):
-    """CPU in thousandths, memory in MiB."""
-    number, unit = re.fullmatch(r"([0-9]+)(m|Mi|Gi|)", str(text)).groups()
-    return int(number) * {"m": 1, "Mi": 1, "Gi": 1024, "": 1000}[unit]
-
-
 class Tools(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -75,13 +67,15 @@ class Tools(unittest.TestCase):
     def test_off_unless_an_environment_asks(self):
         files = {path.name: yaml.safe_load(path.read_text()).get("tools") for path in (FLEET / "dev").glob("values*.yaml")}
         self.assertEqual({name for name, tools in files.items() if tools and "shared" not in name}, set())
-        self.assertFalse([doc for doc in root(tools={}) if "fleet/tools" in str(doc) or "platform-collector" in str(doc)])
+        docs = root(tools={})
+        self.assertFalse([doc for doc in docs if "fleet/tools" in str(doc)])
+        self.assertNotIn("platform-collector", named(docs, "Namespace"))
 
     def test_each_tool_has_its_own_commit(self):
         self.assertEqual(set(self.apps), set(TOOLS))
-        changed = root(tools=dict.fromkeys(TOOLS, PIN) | {"loki": "b" * 40})
-        moved = [name for name, app in named(changed, "Application").items() if app != named(self.root, "Application")[name]]
-        self.assertEqual(moved, ["observe-loki"])
+        before = named(receiving(), "Application")
+        after = named(receiving(tools={"collector": PIN, "receiver": "b" * 40}), "Application")
+        self.assertEqual([name for name in after if after[name] != before[name]], ["platform-receiver"])
 
     def test_a_project_allows_exactly_what_its_tool_needs(self):
         for docs in (self.root, receiving(), sending()):
@@ -99,29 +93,12 @@ class Tools(unittest.TestCase):
         for docs in [*self.charts.values(), charts(receiving())["receiver"], charts(sending())["collector"]]:
             for doc in docs:
                 self.assertNotEqual(doc["kind"], "Secret")
-                for container in doc["spec"]["template"]["spec"]["containers"] if doc["kind"] in ("StatefulSet", "DaemonSet", "Deployment") else []:
+                for container in doc["spec"]["template"]["spec"]["containers"] if doc["kind"] in ("DaemonSet", "Deployment") else []:
                     self.assertRegex(container["image"], r"^[^@]+:[0-9.]+@sha256:[0-9a-f]{64}$")
             self.assertNotRegex(yaml.safe_dump_all(docs), r"(?i)password\s*[:=]")
 
-    def test_the_three_fit_the_domain_budget(self):
-        (quota,) = [doc for doc in self.root if doc["kind"] == "ResourceQuota" and doc["metadata"]["namespace"] == "observe"]
-        used = Counter()
-        for tool in ("loki", "mimir", "grafana"):
-            (pod,) = [doc["spec"]["template"]["spec"] for doc in self.charts[tool] if doc["kind"] == "StatefulSet"]
-            for side, sizes in pod["containers"][0]["resources"].items():
-                used.update({f"{side}.{name}": amount(size) for name, size in sizes.items()})
-        self.assertEqual(len(used), 4)
-        for name, size in used.items():
-            self.assertLess(size, amount(quota["spec"]["hard"][name]), name)
-
-    def test_no_service_can_take_the_identity_of_a_tool(self):
-        for tool in ("loki", "mimir", "grafana"):
-            service = f'repositoryId: "123456"\npathVersion: reference@1\nstate: active\nworkloads:\n  {tool}: {{profile: http}}\n'
-            self.assertIn("is a shared tool", render_file(self.root, f"observe/{tool}.yaml", service, invalid=True))
-            render_file(self.root, f"observe/{tool}-reader.yaml", service.replace(f"  {tool}:", f"  {tool}-reader:"))
-
     def test_wrong_requests_are_refused(self):
-        wrong = {"an unknown tool": {"tools": {"tempo": PIN}}, "a branch": {"tools": {"loki": "main"}}, "no observe domain": {"approvedDomains": values()["approvedDomains"][:1]}}
+        wrong = {"a tool that is a service": {"tools": {"loki": PIN}}, "a branch": {"tools": {"collector": "main"}}, "no observe domain": {"approvedDomains": values()["approvedDomains"][:1]}}
         for what, change in wrong.items():
             with self.subTest(what):
                 message = template(FLEET / "dev", values(**change), files=[FLEET / "dev/values-shared-nonprod.yaml"], invalid=True)
@@ -184,10 +161,6 @@ class Tools(unittest.TestCase):
         rule = next(doc for doc in docs if doc["kind"] == "NetworkPolicy" and doc["metadata"]["namespace"] == "platform-receiver")
         self.assertEqual({port["port"] for port in rule["spec"]["ingress"][0]["ports"]}, ports)
 
-    def test_grafana_shows_every_sender_and_its_own(self):
-        sources = yaml.safe_load(next(text for doc in charts(receiving())["grafana"] if doc["kind"] == "ConfigMap" for text in doc["data"].values() if "datasources:" in text))
-        self.assertEqual({source["name"] for source in sources["datasources"]}, {f"{kind} {name}" for kind in ("Logs", "Metrics") for name in (*SENDERS, "shared-prod")})
-
     def test_a_wrong_connection_is_refused(self):
         key = CERTIFICATE.replace("CERTIFICATE", "PRIVATE KEY")
         on = {"development": {"collector": PIN}}
@@ -196,7 +169,7 @@ class Tools(unittest.TestCase):
             "no certificate": ({"connection": {"certificate": "", "senders": on}}, "needs the receiver's certificate"),
             "a private key": ({"connection": {"certificate": key, "senders": on}}, "connection.certificate|connection/certificate"),
             "a branch": ({"connection": {"senders": {"development": {"collector": "main"}}}}, "connection.senders.development.collector|connection/senders/development/collector"),
-            "storing and sending": ({"tools": {"loki": PIN}}, "either stores or sends"),
+            "storing and sending": ({"tools": {"collector": PIN}}, "either stores or sends"),
             "the receiver in another environment": ({"tools": {"receiver": PIN}, "connection": {"senders": {}}}, "names shared-prod as the receiver"),
             "a sender nobody knows": ({"environment": "shared-prod", "tools": {"receiver": PIN}, "connection": {"senders": far}}, "elsewhere cannot send"),
         }

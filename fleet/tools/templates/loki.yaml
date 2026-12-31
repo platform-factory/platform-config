@@ -1,7 +1,0 @@
-{{- if eq .Values.tool "loki" }}
-{{- $config := tpl (.Files.Get "files/loki.yaml") . }}
-{{- include "tools.single" (dict "root" . "name" "loki" "port" 3100 "config" (dict "loki.yaml" $config)
-      "args" (list "-config.file=/config/loki.yaml") "ready" "/ready" "disk" "10Gi"
-      "resources" (dict "requests" (dict "cpu" "100m" "memory" "256Mi") "limits" (dict "cpu" "500m" "memory" "1Gi"))
-      "callers" (include "tools.callers" . | fromYamlArray) "egress" (include "tools.bucketAccess" . | fromYamlArray)) }}
-{{- end }}

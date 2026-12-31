@@ -6,6 +6,10 @@
     {{- $_ := set $secrets .name .secretNames }}
   {{- end }}
 {{- end }}
+{{- $disks := include "fleet.disks" (dict "root" $ "domain" $domain) | fromJsonArray }}
+{{- if and $disks $secrets }}
+{{- fail (printf "%s: a domain cannot have both disks and secrets yet" $domain) }}
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -33,7 +37,11 @@ spec:
         variables.pod.containers.size() == 1 &&
         {{- include "fleet.taggedImage" "object.metadata.name" | nindent 8 }}
       message: Request the registered workload identity and an approved image release tag.
+    {{- if $disks }}
+    {{- include "fleet.ownDisk" (dict "services" $disks) | nindent 4 }}
+    {{- else }}
     {{- include "fleet.credentials" $secrets | nindent 4 }}
+    {{- end }}
     - expression: >-
         object.spec.template.metadata.labels["app.kubernetes.io/name"] == object.metadata.name
       message: The pod identity label must match its workload.

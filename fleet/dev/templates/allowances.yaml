@@ -1,0 +1,86 @@
+{{- /*
+What a named service may have beyond the standard: a disk, a bucket, and others that may call it.
+Everything else stays refused. The service still has to ask for its disk and bucket in its own repository.
+An environment without allowances gets nothing from this file.
+*/ -}}
+{{- $disks := false }}
+{{- range .Values.approvedDomains }}
+  {{- with get ($.Values.allowances | default dict) .name }}
+    {{- range . }}{{ if .disk }}{{ $disks = true }}{{ end }}{{ end }}
+  {{- end }}
+{{- end }}
+{{- if $disks }}
+---
+# Every disk type that Google's clusters come with deletes the disk together with the request for it.
+# This one keeps it, so a mistake in Kubernetes cannot destroy data.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: kept
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+provisioner: pd.csi.storage.gke.io
+parameters:
+  type: pd-balanced
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+# Make the disk where the pod runs.
+volumeBindingMode: WaitForFirstConsumer
+{{- end }}
+{{- range $domain := .Values.approvedDomains }}
+{{- $services := get ($.Values.allowances | default dict) $domain.name | default dict }}
+{{- range $name, $may := $services }}
+{{- $self := printf "%s/%s" $domain.name $name }}
+{{- $calls := list }}
+{{- range $other, $theirs := $services }}
+  {{- if has $self ($theirs.callers | default list) }}{{ $calls = append $calls $other }}{{ end }}
+{{- end }}
+{{- if or $may.callers $may.bucket $calls }}
+---
+# On top of the domain's own rules, which refuse everything except names (DNS) and Google's metadata.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "allowed-%s" $name }}
+  namespace: {{ $domain.name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $name | quote }}}
+  policyTypes: [Ingress, Egress]
+  {{- with $may.callers }}
+  ingress:
+    - from:
+        {{- range . }}
+        {{- $caller := splitList "/" . }}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ first $caller | quote }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ last $caller | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 8080}
+  {{- end }}
+  {{- if or $may.bucket $calls }}
+  egress:
+    {{- range $calls }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ . | quote }}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- end }}
+    {{- if $may.bucket }}
+    # Google's bucket service has no fixed addresses, so this allows HTTPS to any public one.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

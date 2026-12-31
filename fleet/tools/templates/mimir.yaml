@@ -1,7 +1,0 @@
-{{- if eq .Values.tool "mimir" }}
-{{- $config := tpl (.Files.Get "files/mimir.yaml") . }}
-{{- include "tools.single" (dict "root" . "name" "mimir" "port" 8080 "config" (dict "mimir.yaml" $config)
-      "args" (list "-config.file=/config/mimir.yaml") "ready" "/ready" "disk" "10Gi"
-      "resources" (dict "requests" (dict "cpu" "200m" "memory" "512Mi") "limits" (dict "cpu" "750m" "memory" "1536Mi"))
-      "callers" (include "tools.callers" . | fromYamlArray) "egress" (include "tools.bucketAccess" . | fromYamlArray)) }}
-{{- end }}

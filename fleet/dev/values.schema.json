@@ -208,13 +208,33 @@
       "pattern": "^(ghcr[.]io/[a-z0-9-]+|[a-z0-9-]+-docker[.]pkg[.]dev/[a-z0-9-]+/[a-z0-9-]+)$"
     },
     "serviceRevision": {"$ref": "#/definitions/revision"},
+    "allowances": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/name"},
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {"$ref": "#/definitions/name"},
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "disk": {"type": "boolean"},
+            "bucket": {"type": "boolean"},
+            "callers": {
+              "$comment": "namespace/name of each workload that may call this one.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$"}
+            }
+          }
+        }
+      }
+    },
     "tools": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "loki": {"$ref": "#/definitions/revision"},
-        "mimir": {"$ref": "#/definitions/revision"},
-        "grafana": {"$ref": "#/definitions/revision"},
         "collector": {"$ref": "#/definitions/revision"},
         "receiver": {"$ref": "#/definitions/revision"}
       }
