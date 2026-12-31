@@ -76,7 +76,9 @@ def nobody_sends(values):
     """No environment sends to shared-prod, or has a security tool, unless the test says so. The real settings may switch one on."""
     values = deepcopy(values)
     real = yaml.safe_load((CHART / "values.yaml").read_text()).get("security") or {}
-    values["security"] = dict.fromkeys(real) | (values.get("security") or {})
+    asked = values.get("security") or {}
+    # Helm adds the real line to the test's line, so empty each real setting that the test leaves out.
+    values["security"] = {env: dict.fromkeys(real.get(env) or {}) | asked[env] if env in asked else None for env in real | asked}
     senders = values.setdefault("connection", {}).setdefault("senders", {})
     for name in yaml.safe_load((CHART / "values.yaml").read_text())["connection"]["senders"]:
         senders.setdefault(name, {}).setdefault("collector", "")
@@ -446,6 +448,7 @@ class Fleet(unittest.TestCase):
                 "workloadRegistry",
                 "serviceRevision",
                 "connection",
+                "security",
             },
         )
         # The receiver's certificate is public. Its key must never be here.
