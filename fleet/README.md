@@ -32,6 +32,7 @@ environments:
   production: {folder: prod, production: true}
 paths:
   reference@1: [development, staging, production]
+  shared@1: [shared-nonprod, shared-prod]
 ```
 
 `folder` is the environment's short name, in `k8s/` and in project names. It is one word of lowercase letters and digits. Neither the name nor the folder can be a word that YAML reads as true, false or nothing, such as `no` or `on`. `production: true` marks where the public web address and other production controls belong. Nothing reads the word production in a name, so `live` works as well.
@@ -45,6 +46,44 @@ A path is the order in which a release goes through environments. A service name
 In a fork without a staging or production environment, leave `values-staging.yaml` and `values-production.yaml` where they are. No cluster reads them, but the tests do.
 
 The optional secret delivery and telemetry charts still know only `development`, `staging` and `production`. Teach them before you use them in an environment with another name.
+
+## Disks and buckets
+
+A service keeps nothing by itself: its files are gone when its pod stops. One that must keep data needs a yes from both sides.
+
+**The platform allows it, by name**, in the environment's file. This is from [values-shared-prod.yaml](dev/values-shared-prod.yaml):
+
+```yaml
+allowances:
+  observe:
+    loki: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector]}
+```
+
+**The service asks for it, in its own repository**, in `resources/<folder>/storage.yaml`. Each line names one of its workloads:
+
+```yaml
+disks:
+  loki: 10Gi
+bucket:
+  loki: read-write-delete   # or read, write, read-write
+```
+
+The [storage chart](storage/) turns that file into a disk or a bucket, and refuses one that is not allowed.
+
+| | Disk | Bucket |
+|---|---|---|
+| What the service sets | `disk: true` in its chart settings. The disk is at `/data` | The bucket's name, `<domain project>-<service>`, in its own settings |
+| Who makes it | The cluster, by itself, once the service's file is in platform-apps | [Management](https://github.com/platform-factory/platform-management#buckets). A person syncs it |
+| Who can use it | One copy of that workload | The workloads in the request, each with only the access it names |
+| Largest | 50 GiB | No limit, so watch the cost |
+
+- **Nothing here deletes data.** Take the request away, retire the service or delete its Application, and the disk and the bucket stay. They also keep costing money, so a person removes them by hand.
+- **A disk can grow, never shrink.** Change the size in the request.
+- **Losing a disk loses what is on it.** There is no backup. Keep anything that matters in the bucket.
+- **`callers` opens the network.** Without it, nothing can connect to a service in a domain. The named workloads can then reach it on port 8080, and nothing else can. A service with a bucket can also open HTTPS connections to any public address, because Google's bucket service has no fixed ones.
+- **A domain with disks gets no secrets.** The two rules do not fit together yet, so the chart refuses both at once.
+
+An environment without `allowances` has no disks or buckets, and none of these rules.
 
 ## Change the service chart
 
@@ -194,6 +233,7 @@ helm lint fleet/dev
 python3 -B fleet/tests/check.py
 python3 -B -m unittest discover -s fleet/tests -p test_services.py
 python3 -B -m unittest discover -s fleet/tests -p test_paths.py
+python3 -B -m unittest discover -s fleet/tests -p test_allowances.py
 python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
 python3 -B -m unittest discover -s fleet/tests -p test_public_access.py
 python3 -B -m unittest discover -s fleet/tests -p test_checker.py
