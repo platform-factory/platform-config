@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -71,8 +72,19 @@ BASE = {
 }
 
 
-def template(chart, values, *, files=(), name="test", namespace="argocd", invalid=False):
+def nobody_sends(values):
+    """No environment sends to shared-prod unless the test says so. The real settings may switch one on."""
+    values = deepcopy(values)
+    senders = values.setdefault("connection", {}).setdefault("senders", {})
+    for name in yaml.safe_load((CHART / "values.yaml").read_text())["connection"]["senders"]:
+        senders.setdefault(name, {}).setdefault("collector", "")
+    return values
+
+
+def template(chart, values, *, files=(), name="test", namespace="argocd", invalid=False, as_it_is=False):
     """Run Helm. The files come first, so the values win, as in Argo CD."""
+    if Path(chart).resolve() == CHART.resolve() and not as_it_is:
+        values = nobody_sends(values)
     command = [os.getenv("HELM", "helm"), "template", name, str(chart)]
     command += ["--namespace", namespace, "--kube-version", "1.34.0"]
     for file in files:
@@ -430,9 +442,8 @@ class Fleet(unittest.TestCase):
                 "connection",
             },
         )
-        # Addresses may be written down here. Sending anything is each environment's own choice.
-        link = defaults["connection"]
-        self.assertEqual({link["certificate"], *(sender["collector"] for sender in link["senders"].values())}, {""})
+        # The receiver's certificate is public. Its key must never be here.
+        self.assertNotIn("PRIVATE KEY", str(defaults["connection"]))
         self.assertEqual(defaults["platformProjectId"], "")
         self.assertEqual(defaults["approvedDomains"], [])
 

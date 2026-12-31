@@ -31,13 +31,24 @@ workloadRegistry: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads
 serviceRevision: "b6aa3e5cdd0c9e1320c1584d6310861b22e63864"
 # The private way for environments to send their logs and metrics to one receiver. An
 # environment sends once its line names a commit of this repository as its collector, so
-# each is switched on by itself. None is on yet. platform-network has the same addresses.
+# each is switched on by itself. platform-network has the same addresses.
 # "certificate" is the receiver's public one. See ../tools/README.md.
 connection:
   receiver: shared-prod
   region: us-central1
   range: 10.163.0.0/24
-  certificate: ""
+  certificate: |
+    -----BEGIN CERTIFICATE-----
+    MIIBkzCCATmgAwIBAgIULup+rMUIMcRSSsApGsCi8xVhuMgwCgYIKoZIzj0EAwIw
+    HzEdMBsGA1UEAwwUcmVjZWl2ZXIuc2hhcmVkLXByb2QwHhcNMjYxMjMxMDgwOTMz
+    WhcNMjcxMjMxMDgwOTMzWjAfMR0wGwYDVQQDDBRyZWNlaXZlci5zaGFyZWQtcHJv
+    ZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABPDXZwfZBGveCA9dv2+tT2Vq8Whx
+    N5ib5+u2wS97nkTBGC+ztY36FiDHrP6vfN6CEHaOaeUTqbXYnmaaKqxz22ijUzBR
+    MB0GA1UdDgQWBBRr+d5mfk9Nf5ZDXinvHAao7yS2WjAPBgNVHRMBAf8EBTADAQH/
+    MB8GA1UdEQQYMBaCFHJlY2VpdmVyLnNoYXJlZC1wcm9kMAoGCCqGSM49BAMCA0gA
+    MEUCIQCbZCGOEqUJk5SwYtkQhDwJtJhoO0oMlWrHmYAFKQ1gqwIgLLPfuyPSD+uV
+    CaCtOi6BZSgfRzXM+cZVtIzyyMeZcFo=
+    -----END CERTIFICATE-----
   senders:
     development: {address: 10.120.0.250, port: 4401, collector: ""}
     staging: {address: 10.130.0.250, port: 4402, collector: ""}

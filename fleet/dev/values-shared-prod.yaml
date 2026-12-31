@@ -7,5 +7,7 @@ allowances:
     loki: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector, platform-receiver/receiver]}
     mimir: {disk: true, bucket: true, callers: [observe/grafana, platform-collector/collector, platform-receiver/receiver]}
     grafana: {disk: true}
-# The commit of this repository that runs the collector and the receiver. See ../tools. None is on yet.
-tools: {}
+# The commit of this repository that runs the collector and the receiver. See ../tools.
+tools:
+  collector: "487f67c98120f62d06cff8301a05084711158fc6"
+  receiver: "487f67c98120f62d06cff8301a05084711158fc6"
