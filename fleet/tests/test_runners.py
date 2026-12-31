@@ -56,6 +56,9 @@ class Runners(unittest.TestCase):
         self.assertLessEqual(on, {"values-shared-nonprod.yaml", "values-shared-prod.yaml"})
         self.assertNotRegex(yaml.safe_dump_all(root(runners=None)), "runner")
 
+    def test_a_new_cluster_waits_for_the_domain(self):
+        self.assertNotRegex(yaml.safe_dump_all(root(domains=("observe",))), "runner")
+
     def test_the_charts_are_the_official_files(self):
         found = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (FLEET / "runners/charts").iterdir()}
         self.assertEqual(found, OFFICIAL)
@@ -157,7 +160,6 @@ class Runners(unittest.TestCase):
             "a branch": ({"runners": {"revision": "main", "api": API}}, "revision"),
             "a wide address range": ({"runners": {"revision": PIN, "api": "10.0.0.0/8"}}, "api"),
             "no address for the API": ({"runners": {"revision": PIN}}, "api"),
-            "no cicd domain": ({"domains": ("observe",)}, "runners need the cicd domain"),
         }
         for what, (change, reason) in wrong.items():
             with self.subTest(what):
