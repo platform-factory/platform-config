@@ -296,7 +296,11 @@ class ReviewTests(unittest.TestCase):
             (":A1B2C3D4E5F6-20260101T090000Z", False),
             (tag + "-extra", False),
             (tag + "\n", False),
-            (tag + digest, False),
+            (tag + digest, True),
+            (tag + digest + "0", False),
+            (tag + digest[:-1], False),
+            (digest + tag, False),
+            (":latest" + digest, False),
             (digest[:-1], False),
             ("-other" + tag, False),
         ):

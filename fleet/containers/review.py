@@ -238,10 +238,10 @@ def review(data, kind, namespace, name, image, *, declarations=()):
         re.fullmatch(
             r"[a-z0-9][a-z0-9.-]+(?:/[a-z0-9][a-z0-9._-]*)+/"
             + re.escape(name.split("--")[0])
-            + r"(?:@sha256:[a-f0-9]{64}|:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z)",
+            + r"(?:@sha256:[a-f0-9]{64}|:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z(?:@sha256:[a-f0-9]{64})?)",
             image,
         ),
-        "Expected the approved repository with a release tag or SHA-256 digest",
+        "Expected the approved repository with a release tag, a SHA-256 digest, or a tag followed by a digest",
     )
     objects = {}
     try:
@@ -307,7 +307,7 @@ def main():
     parser.add_argument(
         "--image",
         required=True,
-        help="Independently approved repository:tag or repository@sha256 digest",
+        help="Independently approved repository:tag, repository@sha256 digest, or repository:tag@sha256 digest",
     )
     args = parser.parse_args()
     try:

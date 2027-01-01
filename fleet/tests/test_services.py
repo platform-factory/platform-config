@@ -506,7 +506,17 @@ class Rules(unittest.TestCase):
             own,
             own + ":latest",
             own + TAG + "-x",
-            own + TAG + DIGEST,
+            own + TAG + DIGEST + "0",
+            own + TAG + "@sha256:" + "1" * 63,
+            own + TAG + "@sha256:" + "A" * 64,
+            own + TAG + "@sha512:" + "1" * 64,
+            own + TAG + DIGEST + DIGEST,
+            own + DIGEST + TAG,
+            own + ":latest" + DIGEST,
+            own + "-x" + TAG + DIGEST,
+            own + ":x/evil" + TAG + DIGEST,
+            REGISTRY + "/other" + TAG + DIGEST,
+            "registry.invalid/hello-world" + TAG + DIGEST,
             own + "@x" + DIGEST,
             own + DIGEST + "0",
             own + "@sha256:" + "1" * 63,
@@ -534,9 +544,12 @@ class Rules(unittest.TestCase):
             ("cronjob", DIGEST, TAG, BATCH_IMAGE_RULE),
         ):
             docs, pod = self.workload(profile)
+            # A tag followed by a digest is for a web service or worker only.
+            both = [] if good == TAG else [rule]
             for image, expected in (
                 (own + good, []),
                 (own + wrong_form, [rule]),
+                (own + TAG + DIGEST, both),
                 *((image, [rule]) for image in bad),
             ):
                 with self.subTest(profile=profile, image=image):
@@ -722,6 +735,9 @@ class Rules(unittest.TestCase):
         for image, username, allowed in (
             (REGISTRY + "/hello-world" + TAG, user, True),
             (REGISTRY + "/hello-world" + DIGEST, user, True),
+            (REGISTRY + "/hello-world" + TAG + DIGEST, user, True),
+            (REGISTRY + "/hello-world:latest" + DIGEST, user, False),
+            (REGISTRY + "/other" + TAG + DIGEST, user, False),
             (REGISTRY + "/hello-world:latest", user, False),
             (REGISTRY + "/other" + TAG, user, False),
             (REGISTRY + "/other" + DIGEST, user, False),

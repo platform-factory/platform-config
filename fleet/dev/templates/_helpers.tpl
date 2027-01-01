@@ -97,13 +97,15 @@ service's own name, or <service>--<workload>. No service or workload may have "-
 its name, so the part before it is always the service. "default" is refused because
 every namespace has a ServiceAccount of that name without anyone registering it.
 
-A web service or worker names a release tag, so people can read what is running.
+A web service or worker names a release tag, so people can read what is running. It
+may add the image's digest after the tag. The cluster then pulls by the digest, and
+the tag is only a label: nothing here checks that the two name the same image.
 */}}
 {{- define "fleet.taggedImage" -}}
 {{- $image := "variables.pod.containers[0].image" -}}
 {{ . }} != "default" &&
 {{ $image }}.startsWith(variables.registry + "/" + {{ . }}.split("--")[0] + ":") &&
-{{ $image }}.matches("^[^:@]+:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$")
+{{ $image }}.matches("^[^:@]+:[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z(@sha256:[0-9a-f]{64})?$")
 {{- end -}}
 
 {{/* A job names one exact image, so a retry or a later run uses the same code. */}}
