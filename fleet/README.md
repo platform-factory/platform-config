@@ -422,7 +422,7 @@ AppProjects restrict source, destination, and resource kinds. The admission poli
 
 The [platform checker](checker/) tests the rules in a running cluster and can send alerts. Automatic restore is a separate setting. In a [development drill](checker/README.md#what-we-have-tried), it restored the last passing version in 75 seconds. Production restore remains untested.
 
-For emails about problems that Google finds in a cluster, see [Security alerts](security/). An environment runs the following tools only if [`values.yaml`](dev/values.yaml) names them: the [image scanner](trivy/) checks what runs in a cluster for known flaws, and [Falco](falco/) reports programs that do what attackers do. Development also has a trial of [Tetragon](tetragon/), which can stop such a program.
+For emails about problems that Google finds in a cluster, see [Security alerts](security/). An environment runs the following tools only if [`values.yaml`](dev/values.yaml) names them: the [image scanner](trivy/) checks what runs in a cluster for known flaws, and [Falco](falco/) reports programs that do what attackers do. [Tetragon](tetragon/) can stop such a program. We tried it in development, and no environment runs it now.
 
 ## Prove that admission is in effect
 

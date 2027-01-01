@@ -1,8 +1,8 @@
 # Tetragon
 
-This is a trial, and only development may have it.
+No environment runs Tetragon now. We tried it in development on December 31, 2026, and removed it the same day. This folder has what you need to turn it on again, and only development may have it.
 
-[Falco](../falco/) reports an attack. [Tetragon](https://tetragon.io) can stop one: it ends a program as it starts. The trial answers one question: can we block attacks on a service without hurting the service?
+[Falco](../falco/) reports an attack. [Tetragon](https://tetragon.io) can stop one: it ends a program as it starts. The trial answered one question: can we block attacks on a service without hurting the service? We can, but it adds little to a service like Hello World, whose image has no shell, whose files are read-only, and whose network is closed. It's worth more for an image that has a shell, or for a service with sensitive data.
 
 ## The policy
 
@@ -13,9 +13,17 @@ This is a trial, and only development may have it.
 
 It can't stop an attacker who stays inside Python. It also names the exact Python version. If the base image moves to another version, the service can't start until the policy changes too.
 
-## Modes
+## Turn it on
 
-In [`values.yaml`](../dev/values.yaml), `mode` is one of the following:
+In [`values.yaml`](../dev/values.yaml), add Tetragon to `development`:
+
+```yaml
+security:
+  development:
+    tetragon: {revision: "COMMIT_ID", mode: monitor}
+```
+
+Replace `COMMIT_ID` with the full ID of a commit on `main` that has this chart. The `mode` is one of the following:
 
 - `monitor`: report what the policy would stop
 - `enforce`: stop it
@@ -46,7 +54,21 @@ On December 31, 2026, we tried both modes in development:
 - Tetragon used 5m to 29m of CPU and up to 245 MB of memory.
 - [Falco](../falco/) reports Tetragon once each time it starts, because it talks to the cluster's API.
 
-Development stays in `monitor` until we decide whether to keep Tetragon.
+## Turn it off
+
+1. Remove the line from `values.yaml`, merge, and move the cluster's [pin](../README.md#how-a-service-gets-here). That deletes nothing.
+2. Delete the policy first, so that the kernel lets go of the service:
+
+   ```bash
+   kubectl -n orders delete tracingpoliciesnamespaced hello-world
+   ```
+
+3. Delete the `platform-tetragon` `Application`, and then the namespace, the Argo CD project, the cluster role and its binding, and the rule for pods and its binding.
+4. Delete only these three definitions. The others that end in `cilium.io` belong to Google's network:
+
+   ```bash
+   kubectl delete crd podinfo.cilium.io tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io
+   ```
 
 ## What it can do to a machine
 
