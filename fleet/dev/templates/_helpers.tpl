@@ -149,3 +149,21 @@ object.metadata.annotations["argocd.argoproj.io/tracking-id"].startsWith("{{ . }
 {{- end -}}
 {{- $names | toJson -}}
 {{- end -}}
+
+{{/*
+The services of one domain that may have a secret in this environment, as a JSON list. The list is
+under "security" and not under "allowances", because every environment reads values.yaml: what allows
+a service a secret in development must not allow it one in production. Without the controller nothing
+could open a secret, so until the environment has it, the list changes no rule.
+*/}}
+{{- define "fleet.secrets" -}}
+{{- $names := list -}}
+{{- $security := get (.root.Values.security | default dict) .root.Values.environment | default dict -}}
+{{- if $security.sealedSecrets -}}
+  {{- $prefix := printf "%s/" .domain -}}
+  {{- range $security.secrets -}}
+    {{- if hasPrefix $prefix . }}{{ $names = append $names (trimPrefix $prefix .) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end -}}

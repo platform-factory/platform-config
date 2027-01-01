@@ -72,7 +72,7 @@ The list in `values.yaml` creates no cluster. The `platform-management` reposito
 
 In a fork without a staging or production environment, leave `values-staging.yaml` and `values-production.yaml` where they are. No cluster reads them, but the tests do.
 
-The optional secret delivery and application telemetry charts know only `development`, `staging`, and `production`. Before you use them in an environment with another name, change them to accept that name.
+The optional application telemetry chart knows only `development`, `staging`, and `production`. Before you use it in an environment with another name, change it to accept that name.
 
 ## Disks and buckets
 
@@ -116,6 +116,20 @@ The following rules apply to disks and buckets:
 
 An environment without `allowances` has no disks or buckets, and none of these rules.
 
+## Secrets
+
+A service keeps its passwords in its own repository, in a locked file next to its other Kubernetes files. Only the cluster can open it. Like a disk, a secret needs a yes from both the platform and the service.
+
+The platform lists the service under `security` in [`values.yaml`](dev/values.yaml), separately for each environment:
+
+```yaml
+security:
+  development:
+    secrets: [orders/status-api]
+```
+
+Each of the service's workloads can then have one secret, which only that workload can mount. The list does nothing until the environment runs Sealed Secrets. It isn't part of `allowances`, because every environment reads `values.yaml`, and a secret in development must not also allow one in production. A domain can't have both disks and secrets. For how to turn it on, lock a secret, and back up the key, see [Sealed Secrets](secrets/).
+
 ## Change the service chart
 
 Clusters render `fleet/service` at `serviceRevision`, not at their pin, so a merged chart change does nothing by itself. For more information about how to render every real service with your change first, see the [Verify a change](#verify) section.
@@ -142,7 +156,7 @@ approvedDomains:
     bindings: []
 ```
 
-Each approved domain must have an explicit list of bindings, which can be empty. A binding doesn't select a service. The optional secret delivery and application telemetry rules do read bindings. With an empty list, a new service has no secret grants or application telemetry configured here. The [machine-level collector](#shared-observability-tools) can still read its logs.
+Each approved domain must have an explicit list of bindings, which can be empty. A binding doesn't select a service. The optional application telemetry rules do read bindings. With an empty list, a new service has no application telemetry configured here. Its [secret](#secrets) needs no binding. The [machine-level collector](#shared-observability-tools) can still read its logs.
 
 The optional controllers require `controllers`, and a secret rule requires `secretNames` in a binding. A binding contains the following values:
 
@@ -321,6 +335,7 @@ python3 -B fleet/tests/check.py
 python3 -B -m unittest discover -s fleet/tests -p test_services.py
 python3 -B -m unittest discover -s fleet/tests -p test_paths.py
 python3 -B -m unittest discover -s fleet/tests -p test_allowances.py
+python3 -B -m unittest discover -s fleet/tests -p test_secrets.py
 python3 -B -m unittest discover -s fleet/tests -p test_adoption.py
 python3 -B -m unittest discover -s fleet/tests -p test_public_access.py
 python3 -B -m unittest discover -s fleet/tests -p test_checker.py

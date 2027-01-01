@@ -53,6 +53,10 @@ spec:
         variables.job.backoffLimit <= 3 &&
         has(variables.job.activeDeadlineSeconds) && variables.job.activeDeadlineSeconds <= 3600
       message: Use a digest of the service's own image, one completion, at most three retries and a one-hour deadline.
+    {{- if $.own }}
+    {{- include "fleet.ownSecret" (dict "services" $.own "name" "variables.workload") | nindent 4 }}
+    {{- else }}
     {{- include "fleet.credentials" $.secrets | nindent 4 }}
+    {{- end }}
 {{- end }}
 {{- end -}}
