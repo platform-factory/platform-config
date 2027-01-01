@@ -57,14 +57,20 @@ On December 31, 2026, we tried both modes in development:
 ## Turn it off
 
 1. Remove the line from `values.yaml`, merge, and move the cluster's [pin](../README.md#how-a-service-gets-here). That deletes nothing.
-2. Delete the policy first, so that the kernel lets go of the service:
+2. Delete the `Application` first. Otherwise, Argo CD puts back what you delete:
+
+   ```bash
+   kubectl -n argocd delete application platform-tetragon
+   ```
+
+3. Delete the policy, so that the kernel lets go of the service:
 
    ```bash
    kubectl -n orders delete tracingpoliciesnamespaced hello-world
    ```
 
-3. Delete the `platform-tetragon` `Application`, and then the namespace, the Argo CD project, the cluster role and its binding, and the rule for pods and its binding.
-4. Delete only these three definitions. The others that end in `cilium.io` belong to Google's network:
+4. Delete the namespace, the Argo CD project, the cluster role and its binding, and the rule for pods and its binding.
+5. Delete only these three definitions. The others that end in `cilium.io` belong to Google's network:
 
    ```bash
    kubectl delete crd podinfo.cilium.io tracingpolicies.cilium.io tracingpoliciesnamespaced.cilium.io
