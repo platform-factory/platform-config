@@ -25,9 +25,9 @@ The following table shows where to get each option:
 | Option | Where to get it |
 |---|---|
 | `--kind`, `--namespace`, `--name` | The service's reviewed file in [platform-apps](https://github.com/platform-factory/platform-apps). Its folder is the domain, and each workload's `profile` is the kind. The name is the service's, or `SERVICE--WORKLOAD` for a workload with another name. It's also the Kubernetes service account. |
-| `--image` | The workflow run that built, scanned, and published the image. Give the full path with either a release tag, such as `:a1b2c3d4e5f6-20260101T090000Z`, or a digest, which is `@sha256:` and 64 characters. |
+| `--image` | The workflow run that built, scanned, and published the image. Give the full path with a release tag, such as `:a1b2c3d4e5f6-20260101T090000Z`, a digest, which is `@sha256:` and 64 characters, or a tag followed by a digest. |
 
-An `http` or `worker` service [follows `main`](../README.md#follow-main) and needs a tag. A `job` or `cronjob` is [released at a digest](../README.md#release-one-workload-at-a-pinned-digest). The cluster refuses the other form in each case, but this review accepts both.
+An `http` or `worker` service [follows `main`](../README.md#follow-main) and needs a tag followed by a digest. A `job` or `cronjob` is [released at a digest](../README.md#release-one-workload-at-a-pinned-digest) alone. The cluster refuses every other form in each case, but this review accepts all three.
 
 The command returns a nonzero exit code when a check fails. With `tag: unpublished`, the chart renders nothing, so there is nothing to review and the check fails. The review can't tell whether an image exists, passed its scan, or has approval.
 
@@ -49,7 +49,7 @@ The review accepts a small part of Kubernetes on purpose:
 - A bundle is limited to 64 KiB.
 - Each object carries only the approved name and namespace in its metadata.
 - Pod labels and any selectors use only `app.kubernetes.io/name` with the workload name.
-- A single non-root container uses an image with a release tag or digest, and the last part of the image path matches the service's name.
+- A single non-root container uses an image with a release tag, a digest, or both, and the last part of the image path matches the service's name.
 - The container runs with `RuntimeDefault` seccomp, no privilege escalation, all capabilities dropped, a read-only root file system, and service account token automount turned off.
 
 Each container sets positive CPU requests and limits in millicores (`m`) and memory in mebibytes (`Mi`). Requests can't exceed limits. Limits stop at `1000m` and `1024Mi` per container. The chart allows larger amounts and any number of replicas, so a file can render and still fail here. Cluster quota and actual capacity are checked separately.

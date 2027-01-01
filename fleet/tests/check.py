@@ -28,6 +28,8 @@ PLATFORM = "example-dev-platform"
 REGISTRY = "us-central1-docker.pkg.dev/example-mgmt/workloads"
 TAG = ":a1b2c3d4e5f6-20260101T090000Z"
 DIGEST = "@sha256:" + "1" * 64
+# What a web service or worker names: the tag for people, then the digest that the cluster pulls by.
+RELEASE = TAG + DIGEST
 ENVIRONMENTS = {"development": "dev", "staging": "staging", "production": "prod"}
 PATH_VERSION = "reference@1"
 SERVICE = {
@@ -35,7 +37,7 @@ SERVICE = {
     "name": "hello-world",
     "repositoryId": "12345",
     "profile": "http",
-    "image": f"{REGISTRY}/hello-world{TAG}",
+    "image": f"{REGISTRY}/hello-world{RELEASE}",
 }
 
 # Synthetic registration inputs for chart tests only. Real clusters get their
@@ -233,8 +235,8 @@ def values_file(environment):
 
 
 def registration(name, profile, repository_id, domain="orders"):
-    # A web service or worker names a release tag, a job names one exact image.
-    version = TAG if profile in ("http", "worker") else DIGEST
+    # A web service or worker names a release tag and its digest, a job names the digest alone.
+    version = RELEASE if profile in ("http", "worker") else DIGEST
     return {
         "domain": domain,
         "name": name,

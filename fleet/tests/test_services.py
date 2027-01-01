@@ -22,6 +22,7 @@ from check import (
     ENVIRONMENTS,
     OWNER,
     REGISTRY,
+    RELEASE,
     SERVICE,
     TAG,
     bound_domain,
@@ -504,6 +505,8 @@ class Rules(unittest.TestCase):
         own = REGISTRY + "/hello-world"
         bad = [
             own,
+            # A tag alone can be moved to another image, so no profile may name one.
+            own + TAG,
             own + ":latest",
             own + TAG + "-x",
             own + TAG + DIGEST + "0",
@@ -538,18 +541,16 @@ class Rules(unittest.TestCase):
             "",
         ]
         for profile, good, wrong_form, rule in (
-            ("http", TAG, DIGEST, IMAGE_RULE),
-            ("worker", TAG, DIGEST, IMAGE_RULE),
-            ("job", DIGEST, TAG, BATCH_IMAGE_RULE),
-            ("cronjob", DIGEST, TAG, BATCH_IMAGE_RULE),
+            ("http", RELEASE, DIGEST, IMAGE_RULE),
+            ("worker", RELEASE, DIGEST, IMAGE_RULE),
+            ("job", DIGEST, RELEASE, BATCH_IMAGE_RULE),
+            ("cronjob", DIGEST, RELEASE, BATCH_IMAGE_RULE),
         ):
             docs, pod = self.workload(profile)
-            # A tag followed by a digest is for a web service or worker only.
-            both = [] if good == TAG else [rule]
             for image, expected in (
                 (own + good, []),
+                # A tag followed by a digest is for a web service or worker, and a digest alone is for a job.
                 (own + wrong_form, [rule]),
-                (own + TAG + DIGEST, both),
                 *((image, [rule]) for image in bad),
             ):
                 with self.subTest(profile=profile, image=image):
@@ -559,8 +560,8 @@ class Rules(unittest.TestCase):
     def test_workloads_of_one_service_share_its_image_and_nothing_else(self):
         own, api = REGISTRY + "/checkout", REGISTRY + "/checkout--api"
         for profile, good, rule in (
-            ("http", TAG, IMAGE_RULE),
-            ("worker", TAG, IMAGE_RULE),
+            ("http", RELEASE, IMAGE_RULE),
+            ("worker", RELEASE, IMAGE_RULE),
             ("job", DIGEST, BATCH_IMAGE_RULE),
             ("cronjob", DIGEST, BATCH_IMAGE_RULE),
         ):
@@ -587,7 +588,7 @@ class Rules(unittest.TestCase):
         for sender in ("orders-checkout--api", "orders-checkout", "orders-checkout--migrate-x"):
             with self.subTest(sender=sender):
                 self.assertEqual(self.refusals(marked(job, sender)), [BATCH_RULE])
-        (deployment, _), pod = self.workload("http", "checkout--api", image + TAG)
+        (deployment, _), pod = self.workload("http", "checkout--api", image + RELEASE)
         self.assertEqual(self.refusals(marked(deployment)), [])
         pod["serviceAccountName"] = "checkout--migrate"
         self.assertEqual(self.refusals(marked(deployment)), [IMAGE_RULE])
@@ -733,19 +734,19 @@ class Rules(unittest.TestCase):
             return {"metadata": metadata, "spec": pod}
 
         for image, username, allowed in (
-            (REGISTRY + "/hello-world" + TAG, user, True),
+            (REGISTRY + "/hello-world" + RELEASE, user, True),
             (REGISTRY + "/hello-world" + DIGEST, user, True),
-            (REGISTRY + "/hello-world" + TAG + DIGEST, user, True),
+            (REGISTRY + "/hello-world" + TAG, user, False),
             (REGISTRY + "/hello-world:latest" + DIGEST, user, False),
             (REGISTRY + "/other" + TAG + DIGEST, user, False),
             (REGISTRY + "/hello-world:latest", user, False),
             (REGISTRY + "/other" + TAG, user, False),
             (REGISTRY + "/other" + DIGEST, user, False),
-            (REGISTRY + "/hello-world" + TAG, "reviewer", False),
+            (REGISTRY + "/hello-world" + RELEASE, "reviewer", False),
         ):
             with self.subTest(image=image, username=username):
                 self.assertEqual(permitted(policy, pod_of(image), username), allowed)
-        image = REGISTRY + "/hello-world" + TAG
+        image = REGISTRY + "/hello-world" + RELEASE
         self.assertFalse(permitted(policy, pod_of(image, dict(owner, kind="Node")), user))
         two = pod_of(image)
         two["spec"]["containers"].append(deepcopy(two["spec"]["containers"][0]))
