@@ -20,12 +20,12 @@ You need `gcloud`, `curl`, and `jq`, and permission to create alerts in the proj
    ALERT_EMAIL=EMAIL_ADDRESS ./create.sh PROJECT_ID google-findings.json image-flaws.json falco.json
    ```
 
-   Leave out the alert of a tool that the cluster doesn't have. Replace the following:
+   Leave out the alert of a tool that the cluster doesn't have. Google refuses the alert for images until the scanner's first numbers arrive, a few minutes after it starts. Replace the following:
 
    - `EMAIL_ADDRESS`: the address that receives the alerts
    - `PROJECT_ID`: the ID of the project to create the alerts in
 
-2. To test the alert for Google's findings, write an entry that looks like a finding. Wait at least three minutes first, because a new alert takes time to start.
+2. To test the alert for Google's findings, write an entry that looks like a finding. Wait ten minutes first, because a new alert takes time to start. In one of our projects it took more than four.
 
    ```bash
    gcloud logging write containersecurity.googleapis.com/finding \

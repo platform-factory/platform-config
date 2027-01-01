@@ -9,6 +9,7 @@ settings_accepted.yaml names it with a reason.
 """
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -54,13 +55,11 @@ def scan(rendered, rules):
         given, results = Path(folder, "given"), Path(folder, "results")
         given.mkdir()
         results.mkdir()
-        results.chmod(0o777)  # The program in the container is another user.
         (results / "none.json").write_text("[]")  # Else it downloads the exceptions of its makers.
         for number, docs in enumerate(rendered):
             (given / f"{number}.yaml").write_text(yaml.safe_dump_all(docs))
-        Path(folder).chmod(0o755)
         subprocess.run(
-            ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--tmpfs", "/tmp:mode=1777", "-e", "HOME=/tmp",
+            ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:mode=1777", "-e", "HOME=/tmp",
              "-v", f"{given}:/given:ro", "-v", f"{Path(rules).resolve()}:/rules:ro", "-v", f"{results}:/results", IMAGE,
              "scan", "framework", "security", "/given", "--use-from", "/rules/security.json", "--controls-config", "/rules/default_config_inputs.json",
              "--exceptions", "/results/none.json", "--keep-local", "--logger", "error", "--format", "json", "--output", "/results/found.json"],
