@@ -59,13 +59,21 @@ connection:
 security:
   development:
     api: 172.28.255.240/28
-    trivy: "ea9c922fbf625eee93654d002522e593993a09db"
-    falco: "97d60adbf1bf9308161d58243bc813aa0ff8b505"
+    trivy: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+    falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
   staging:
     api: 172.29.255.240/28
-    trivy: "ea9c922fbf625eee93654d002522e593993a09db"
-    falco: "97d60adbf1bf9308161d58243bc813aa0ff8b505"
+    trivy: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+    falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
   production:
     api: 172.27.255.240/28
-    trivy: "ea9c922fbf625eee93654d002522e593993a09db"
-    falco: "97d60adbf1bf9308161d58243bc813aa0ff8b505"
+    trivy: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+    falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+  shared-nonprod:
+    api: 172.26.255.240/28
+    trivy: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+    falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+  shared-prod:
+    api: 172.25.255.240/28
+    trivy: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+    falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
