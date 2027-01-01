@@ -39,6 +39,8 @@ The official chart also gives the operator the right to start jobs and read logs
 
 A scan opens files that somebody else made, so it never gets a token for the cluster. A rule in the cluster refuses a scan that has one.
 
+Scans have the lowest priority. A scan that finds no room waits, and never starts another machine. Any other pod may take its place, and the operator starts the scan again later.
+
 To download our own service images, a scan uses a grant in [`platform-access`](https://github.com/platform-factory/platform-access/blob/main/images/pull.yaml). The grant names one Kubernetes account in one cluster. There is no key.
 
 ## Turn the scanner on
