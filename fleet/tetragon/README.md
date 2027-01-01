@@ -9,7 +9,7 @@ This is a trial, and only development may have it.
 [`hello-world.yaml`](templates/hello-world.yaml) covers one service. Hello World runs Python and never starts another program, but an attacker who breaks in usually does. The policy stops the following programs in its pod:
 
 - Any program that Python starts, even another Python
-- Any program other than Python, whoever starts it
+- Any program other than Python, whoever starts it, except the machine's own container software (`/runc`)
 
 It can't stop an attacker who stays inside Python. It also names the exact Python version. If the base image moves to another version, the service can't start until the policy changes too.
 
@@ -25,6 +25,8 @@ Start with `monitor`. Restart the service, release a new version, and read the l
 ```bash
 kubectl -n platform-tetragon logs daemonset/tetragon -c export-stdout
 ```
+
+Don't skip this. In our trial, the first version of the policy would have stopped `/runc`, which starts everything in a pod.
 
 If the policy stops something healthy, switch it back at once:
 
