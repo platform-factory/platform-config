@@ -62,7 +62,7 @@ security:
     trivy: "1c679908c30908306c5885dc1547c9b37f90b0b8"
     falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
     # A trial. Only development may have it. See ../tetragon/README.md.
-    tetragon: {revision: "699e51b98376aaee2b994ca5cb21fcbc2eac398e", mode: monitor}
+    tetragon: {revision: "afa11cf69890a373b5a042a7b8b61603fcabf223", mode: monitor}
   staging:
     api: 172.29.255.240/28
     trivy: "1c679908c30908306c5885dc1547c9b37f90b0b8"
