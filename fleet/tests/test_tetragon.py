@@ -61,7 +61,7 @@ class Tetragon(unittest.TestCase):
             (probe,) = policy["spec"]["kprobes"]
             from_python, not_python = probe["selectors"]
             self.assertEqual((from_python["matchBinaries"][0]["operator"], set(from_python["matchBinaries"][0]["values"])), ("In", PYTHON))
-            self.assertEqual((not_python["matchArgs"][0]["operator"], set(not_python["matchArgs"][0]["values"])), ("NotEqual", PYTHON))
+            self.assertEqual((not_python["matchArgs"][0]["operator"], set(not_python["matchArgs"][0]["values"])), ("NotEqual", PYTHON | {"/runc"}))
         # Tetragon reads only "monitor" and "enforce". Another word would leave it without a policy.
         self.assertIn("mode must be", chart(mode="wrong"))
 

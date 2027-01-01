@@ -156,6 +156,8 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
     argocd.argoproj.io/sync-wave: "1"
+    # The cluster adds default values to the policy. Without this, each one counts as a difference.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
 spec:
   project: platform-tetragon
   source:

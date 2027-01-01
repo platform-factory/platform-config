@@ -23,8 +23,10 @@ spec:
             - {operator: In, values: [/usr/bin/python3, /usr/bin/python3.12]}
           matchActions:
             - {action: Sigkill}
-        # Any program other than Python, whoever starts it.
+        # Any program other than Python, whoever starts it. The machine's container software, /runc, starts
+        # everything in a pod, so stopping it would stop the service. The image has no file of that name, and
+        # its disk is read-only.
         - matchArgs:
-            - {index: 0, operator: NotEqual, values: [/usr/bin/python3, /usr/bin/python3.12]}
+            - {index: 0, operator: NotEqual, values: [/runc, /usr/bin/python3, /usr/bin/python3.12]}
           matchActions:
             - {action: Sigkill}
