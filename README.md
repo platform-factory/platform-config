@@ -23,7 +23,7 @@ The following table shows where to find each task or topic:
 
 Management supplies each cluster's Git owner, project IDs, and approved domains. It also pins the cluster to one reviewed commit of this repository. Merging a change here affects nothing that's running until someone moves that pin and syncs it by hand. For a change to the service chart, you also have to [name the commit in `serviceRevision`](fleet/README.md#change-the-service-chart).
 
-Argo CD follows changes on `main` in `platform-apps` and in each `http` or `worker` workload's release folder. A source change alone needs a build and an update to the image tag.
+Argo CD follows changes on `main` in `platform-apps` and in each `http` or `worker` workload's release folder. A source change alone needs a build and an update to the image's tag and digest.
 
 Before the first sync of a fork, do the following:
 

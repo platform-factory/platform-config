@@ -77,8 +77,8 @@ class Admission(unittest.TestCase):
             if d["metadata"]["name"].startswith("deployments.")
         )
         for image, allowed in (
-            (repo + TAG, True),
             (repo + TAG + DIGEST, True),
+            (repo + TAG, False),
             (repo + ":latest" + DIGEST, False),
             (repo + TAG + DIGEST + "0", False),
             (repo + ":latest", False),

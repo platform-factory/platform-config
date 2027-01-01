@@ -196,14 +196,14 @@ An `http` or `worker` workload runs what its own repository says. After you add 
 
 Argo CD watches the workload's folder, such as `k8s/dev/api`, on the service's `main` branch and applies every change. It also undoes manual edits in the cluster.
 
-The cluster accepts the service's own image path, `WORKLOAD_REGISTRY/SERVICE`, with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`. It refuses other tags, other names, and digests. Whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
+The cluster accepts the service's own image path, `WORKLOAD_REGISTRY/SERVICE`, with a release tag such as `a1b2c3d4e5f6-20260101T090000Z`, followed by the image's digest, which is `@sha256:` and 64 characters. It refuses a tag without a digest, a digest without a tag, other tags, and other names. The cluster pulls the image by its digest, so a different image behind the same tag can't start. The tag tells people which release is running, and nothing checks that the tag and the digest name the same image. Whoever can publish to that path, or change the service's `main` branch, chooses what runs. Protect both.
 
 Each folder holds two files:
 
 - `Chart.yaml` names a version of the workload chart in [`platform-blueprints`](https://github.com/platform-factory/platform-blueprints).
 - `values.yaml` holds every setting for that environment.
 
-Argo CD downloads the chart and renders it. To move a version along its path, change the image tag in the next environment's `values.yaml` file with a pull request.
+Argo CD downloads the chart and renders it. To move a version along its path, change the image's tag and digest in the next environment's `values.yaml` file with a pull request.
 
 Before a service's path includes production, turn on an approval rule for `k8s/prod` in the service repository. For an example, see [Approve production releases](https://github.com/platform-factory/hello-world#approve-production-releases) in the Hello World repository. This chart can't check that the rule is on.
 

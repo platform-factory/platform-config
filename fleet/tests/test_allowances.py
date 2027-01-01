@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 import unittest
 
-from check import TAG, render_file, select, template
+from check import RELEASE, render_file, select, template
 from release import marked, permitted
 import yaml
 
@@ -49,7 +49,7 @@ def deployment(name="ledger", namespace="records"):
             "metadata": {"labels": {"app.kubernetes.io/name": name}},
             "spec": {
                 "serviceAccountName": name, "automountServiceAccountToken": False,
-                "containers": [{"name": "api", "image": f"{REGISTRY}/{name.split('--')[0]}{TAG}", "volumeMounts": [{"name": "disk", "mountPath": "/data"}]}],
+                "containers": [{"name": "api", "image": f"{REGISTRY}/{name.split('--')[0]}{RELEASE}", "volumeMounts": [{"name": "disk", "mountPath": "/data"}]}],
                 "volumes": [{"name": "disk", "persistentVolumeClaim": {"claimName": name}}],
             }}}}  # fmt: skip
 
