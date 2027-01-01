@@ -37,14 +37,19 @@ To download private packages too, sign in first:
           token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=packages-shared-prod" | jq -r .value)
           (umask 077; echo "machine packages.platform-packages login __token__ password $token" > ~/.netrc)
-      - run: pip install --extra-index-url http://packages.platform-packages:24817/pypi/python-own/simple/ PACKAGE
+      - run: pip install --no-deps --index-url http://packages.platform-packages:24817/pypi/python-own/simple/ PACKAGE==VERSION
 ```
 
-Replace `PACKAGE` with the name of the private package. On the `shared-nonprod` runners, use the audience `packages-shared-nonprod`. Each package server accepts only its own.
+Replace the following:
+
+- `PACKAGE`: the name of the private package
+- `VERSION`: the exact version to install
+
+The `--no-deps` option skips the packages that the private package needs. Install those in a separate step, from `python-proxy`. On the `shared-nonprod` runners, use the audience `packages-shared-nonprod`. Each package server accepts only its own.
 
 GitHub's token is valid for about five minutes. Sign in right before you install, and again if the job installs something later.
 
-> **Warning:** With two indexes, pip takes the highest version from either one. Someone could publish a package with your private package's name on pypi.org. Install private packages with an exact version and a [checksum](https://pip.pypa.io/en/stable/topics/secure-installs/).
+> **Warning:** Don't use `--extra-index-url` for a private package. With two indexes, pip takes the highest version from either one, and someone could publish a package with your private package's name on pypi.org. To also make sure that the file is the one you expect, install with a [checksum](https://pip.pypa.io/en/stable/topics/secure-installs/).
 
 To publish, get the token in the same way, and give it to Twine as the password in the same step:
 
