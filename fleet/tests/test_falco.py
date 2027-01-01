@@ -52,6 +52,8 @@ class Falco(unittest.TestCase):
             self.assertNotIn("rule", item)
             self.assertIn("k8s.ns.name", item["condition"], "an exception must say where it applies")
             self.assertNotIn("orders", item["condition"], "a service's namespace must never be an exception")
+            # The package server handles files from outside. Only the job beside it may be an exception.
+            self.assertEqual(item["condition"].count("platform-packages"), item["condition"].count("k8s.ns.name = platform-packages and k8s.pod.name startswith snapshots-"))
 
     def test_five_rights_and_not_full_control(self):
         (container,) = self.pod["spec"]["containers"]

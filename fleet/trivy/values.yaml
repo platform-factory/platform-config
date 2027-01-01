@@ -2,7 +2,8 @@
 # rights, the network rules, and the rule for pods. To upgrade, see README.md.
 trivy-operator:
   # Google's own namespaces. We can't change those images, and Google patches them.
-  excludeNamespaces: kube-system,gke-managed-*,gmp-system
+  # The last one runs GitHub jobs. Each job is a new pod, so each would start a scan of the same image.
+  excludeNamespaces: kube-system,gke-managed-*,gmp-system,cicd
   targetWorkloads: pod,replicaset,statefulset,daemonset,cronjob,job
   # The chart would let it start jobs and read logs in every namespace. We write narrower rights.
   rbac: {create: false}
@@ -28,7 +29,8 @@ trivy-operator:
   # The operator makes its own empty Secret. It has no password to keep.
   policiesBundle: {existingSecret: true}
   resources:
-    requests: {cpu: 10m, memory: 128Mi}
+    # Measured: 2m to 7m. With more, a runner job no longer fits beside it on a shared cluster's machine.
+    requests: {cpu: 5m, memory: 128Mi}
     limits: {cpu: 200m, memory: 384Mi}
   podSecurityContext:
     runAsNonRoot: true

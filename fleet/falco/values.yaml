@@ -53,8 +53,12 @@ falco:
   customRules:
     platform.yaml: |
       # These talk to the cluster's API all day, because that is their job. Every other program that does is reported.
+      # The last three are on the management cluster: Config Connector, and the jobs that set up an environment.
+      # The package server shares its namespace with the job that makes snapshots. Only the job is an exception.
       - macro: user_known_contact_k8s_api_server_activities
         condition: >
-          (k8s.ns.name in (argocd, platform-checker, platform-collector, platform-trivy, kube-system, gmp-system)
-           or k8s.ns.name startswith gke-managed-)
+          (k8s.ns.name in (argocd, platform-checker, platform-collector, platform-trivy, platform-runners, kube-system, gmp-system,
+                           cnrm-system, configconnector-operator-system, environments)
+           or k8s.ns.name startswith gke-managed-
+           or (k8s.ns.name = platform-packages and k8s.pod.name startswith snapshots-))
         override: {condition: replace}
