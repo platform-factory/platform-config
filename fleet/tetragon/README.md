@@ -32,10 +32,21 @@ If the policy stops something healthy, switch it back at once:
 
 ```bash
 kubectl -n platform-tetragon exec daemonset/tetragon -c tetragon -- \
-  tetra tracingpolicy set-mode --namespace orders hello-world monitor
+  tetra tracingpolicy set-mode --domain k8s --namespace orders hello-world monitor
 ```
 
 This lasts until Tetragon restarts. Change `mode` in Git too.
+
+## What we saw
+
+On December 31, 2026, we tried both modes in development:
+
+- `monitor` reported nothing during a restart and a release of a new image, and one line for each of three programs that we started on purpose.
+- `enforce` ended all three at once. Meanwhile, the service answered all 49 requests. A restart and a release worked as before.
+- Tetragon used 5m to 29m of CPU and up to 245 MB of memory.
+- [Falco](../falco/) reports Tetragon once each time it starts, because it talks to the cluster's API.
+
+Development stays in `monitor` until we decide whether to keep Tetragon.
 
 ## What it can do to a machine
 
