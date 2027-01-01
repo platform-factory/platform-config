@@ -77,6 +77,12 @@ class Trivy(unittest.TestCase):
         self.assertEqual((self.switches["OPERATOR_CONCURRENT_SCAN_JOBS_LIMIT"], self.switches["OPERATOR_SCANNER_REPORT_TTL"]), ("1", "24h"))
         self.assertFalse(named(self.made, "ClusterComplianceReport"))
 
+    def test_a_scan_gives_way_to_everything_else(self):
+        # At -10 and above, a scan without room would start a machine.
+        priority = named(self.root, "PriorityClass")[self.settings["scanJob.podPriorityClassName"]]
+        self.assertLess(priority["value"], -10)
+        self.assertFalse(priority.get("globalDefault", False))
+
     def test_it_never_needs_a_right_that_it_does_not_have(self):
         # Each of these makes it read Secrets or start scans outside its own namespace.
         self.assertEqual(self.switches["OPERATOR_ACCESS_GLOBAL_SECRETS_SERVICE_ACCOUNTS"], "false")

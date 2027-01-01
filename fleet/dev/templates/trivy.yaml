@@ -22,6 +22,17 @@ metadata:
     argocd.argoproj.io/sync-wave: "-5"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 ---
+# Scans give way to everything else. Below -10, a scan that finds no room waits instead of starting a machine:
+# https://docs.cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: image-scan
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+value: -100
+description: Image scans. They wait for free room, and any other pod may take their place.
+---
 # platform-access lets this identity, in this namespace, download our service images. Nothing else.
 apiVersion: v1
 kind: ServiceAccount
