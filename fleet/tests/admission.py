@@ -78,6 +78,9 @@ class Admission(unittest.TestCase):
         )
         for image, allowed in (
             (repo + TAG, True),
+            (repo + TAG + DIGEST, True),
+            (repo + ":latest" + DIGEST, False),
+            (repo + TAG + DIGEST + "0", False),
             (repo + ":latest", False),
             (repo, False),
             (repo + "-other" + TAG, False),
