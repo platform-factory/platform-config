@@ -77,6 +77,7 @@ To download our own service images, a scan uses a grant in [`platform-access`](h
 ## Limits
 
 - **It doesn't scan Google's own namespaces.** We can't change those images.
+- **It doesn't scan the jobs on our GitHub runners.** Each job is a new pod, so each would start another scan of the same image. When you update the [runners](../runners/), check their image yourself.
 - **It downloads its list of flaws every time.** This list is the one thing here that isn't pinned to an exact version, because an old list finds nothing new.
 - **It doesn't know which flaws you accepted elsewhere.** A flaw that the build check ignores for a written reason still shows up here.
 - **A scan can reach any public address over HTTPS.** Registries have no fixed addresses that a network rule could name.
