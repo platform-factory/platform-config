@@ -27,7 +27,7 @@ trivy-operator:
     scannerReportTTL: 24h
   # The operator reads its settings only at its start, and the official chart restarts it for only some of them.
   # This is a fingerprint of all of them. After a change, test_trivy.py fails and gives the new one.
-  podAnnotations: {platform.thecloudgeek.io/settings: "b699ba17404a"}
+  podAnnotations: {platform.thecloudgeek.io/settings: "9a86f310e07b"}
   compliance: {specs: []}
   # The operator makes its own empty Secret. It has no password to keep.
   policiesBundle: {existingSecret: true}
@@ -59,6 +59,9 @@ trivy-operator:
     # Only what someone can act on today: serious, and with a fix.
     severity: HIGH,CRITICAL
     ignoreUnfixed: true
+    # A pod's containers are scanned side by side. With the default, a shared file, they lock each other out, and
+    # some images get no report.
+    configFile: {cache: {backend: memory}}
     resources:
       requests: {cpu: 50m, memory: 100M}
       limits: {cpu: 500m, memory: 500M}

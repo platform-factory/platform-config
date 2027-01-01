@@ -214,12 +214,13 @@ spec:
         variables.images.all(image, image.matches("^[^@]+@sha256:[0-9a-f]{64}$") &&
           image.startsWith(variables.scan ? "mirror.gcr.io/aquasec/trivy:" : "mirror.gcr.io/aquasec/trivy-operator:"))
       message: Only Trivy Operator and its scans run here, from exact images.
-    # A scan opens files from outside, so it never gets a token for the cluster.
+    # A scan opens files from outside, so it never gets a token for the cluster. Its settings hold no password.
     - expression: >-
         !variables.scan ||
         (has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
-         (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir))))
-      message: A scan gets empty folders and no token.
+         (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) ||
+           (has(v.configMap) && v.configMap.name == "trivy-operator-trivy-config"))))
+      message: A scan gets empty folders, its own settings, and no token.
     - expression: >-
         variables.scan || !has(variables.pod.volumes) ||
         variables.pod.volumes.all(v, has(v.emptyDir) || has(v.projected))

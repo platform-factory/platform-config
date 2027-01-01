@@ -39,7 +39,9 @@ The official chart also gives the operator the right to start jobs and read logs
 
 A scan opens files that somebody else made, so it never gets a token for the cluster. A rule in the cluster refuses a scan that has one.
 
-Scans have the lowest priority. A scan that finds no room waits, and never starts another machine. Any other pod may take its place. The operator doesn't try such a scan again until it rechecks everything, which can take about ten hours. Until then, that image has no report. To scan it now, restart the operator:
+Scans have the lowest priority. A scan that finds no room waits, and never starts another machine. Any other pod may take its place.
+
+The operator doesn't try a replaced or failed scan again until it rechecks everything, which can take about ten hours. Until then, that image has no new report. To see which scans failed, and why, look for `Scan job container` in the operator's log. To scan again now, restart the operator:
 
 ```bash
 kubectl -n platform-trivy delete pod -l app.kubernetes.io/name=trivy-operator

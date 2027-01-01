@@ -40,7 +40,8 @@ def scan_pod(settings, trivy):
         "spec": {
             "serviceAccountName": "trivy-operator", "automountServiceAccountToken": False, "restartPolicy": "Never",
             "securityContext": json.loads(settings["scanJob.podTemplatePodSecurityContext"]),
-            "volumes": [{"name": "tmp", "emptyDir": {}}, {"name": "scanresult", "emptyDir": {}}],
+            "volumes": [{"name": "tmp", "emptyDir": {}}, {"name": "scanresult", "emptyDir": {}},
+                        {"name": "configfile", "configMap": {"name": "trivy-operator-trivy-config"}}],
             "initContainers": [dict(container, name="list")], "containers": [dict(container, name="app")],
         },
     }  # fmt: skip
@@ -76,6 +77,10 @@ class Trivy(unittest.TestCase):
         self.assertEqual((self.scanner["trivy.severity"], self.scanner["trivy.ignoreUnfixed"]), ("HIGH,CRITICAL", "true"))
         self.assertEqual((self.switches["OPERATOR_CONCURRENT_SCAN_JOBS_LIMIT"], self.switches["OPERATOR_SCANNER_REPORT_TTL"]), ("1", "24h"))
         self.assertFalse(named(self.made, "ClusterComplianceReport"))
+
+    def test_scans_side_by_side_do_not_lock_each_other_out(self):
+        # A pod's containers are scanned at the same time, in one pod that shares a folder.
+        self.assertEqual(yaml.safe_load(self.scanner["trivy.configFile"]), {"cache": {"backend": "memory"}})
 
     def test_a_changed_setting_restarts_the_operator(self):
         settings = json.dumps([self.settings, self.switches, self.scanner], sort_keys=True)
@@ -158,6 +163,8 @@ class Trivy(unittest.TestCase):
             "a scan with a token": (self.scan, lambda pod: pod["spec"]["volumes"].append(token)),
             "a scan with its token switched on": (self.scan, lambda pod: pod["spec"].update(automountServiceAccountToken=True)),
             "a scan that says nothing about its token": (self.scan, lambda pod: pod["spec"].pop("automountServiceAccountToken")),
+            "a scan with other settings": (self.scan, lambda pod: pod["spec"]["volumes"].append({"name": "more", "configMap": {"name": "x"}})),
+            "a scan with a Secret": (self.scan, lambda pod: pod["spec"]["volumes"].append({"name": "more", "secret": {"secretName": "x"}})),
             "a folder of the machine": (self.scan, lambda pod: pod["spec"]["volumes"].append({"name": "more", "hostPath": {"path": "/"}})),
             "a folder of the machine in the operator": (self.operator, lambda pod: pod["spec"]["volumes"].append({"name": "more", "hostPath": {"path": "/"}})),
             "a Secret in the operator": (self.operator, lambda pod: pod["spec"]["volumes"].append({"name": "more", "secret": {"secretName": "x"}})),
