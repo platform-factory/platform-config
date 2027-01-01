@@ -77,6 +77,11 @@ class Trivy(unittest.TestCase):
         self.assertEqual((self.switches["OPERATOR_CONCURRENT_SCAN_JOBS_LIMIT"], self.switches["OPERATOR_SCANNER_REPORT_TTL"]), ("1", "24h"))
         self.assertFalse(named(self.made, "ClusterComplianceReport"))
 
+    def test_a_changed_setting_restarts_the_operator(self):
+        settings = json.dumps([self.settings, self.switches, self.scanner], sort_keys=True)
+        found = self.operator["metadata"]["annotations"]["platform.thecloudgeek.io/settings"]
+        self.assertEqual(found, hashlib.sha256(settings.encode()).hexdigest()[:12], "put the second one in fleet/trivy/values.yaml")
+
     def test_a_scan_gives_way_to_everything_else(self):
         # At -10 and above, a scan without room would start a machine.
         priority = named(self.root, "PriorityClass")[self.settings["scanJob.podPriorityClassName"]]

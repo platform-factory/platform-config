@@ -25,6 +25,9 @@ trivy-operator:
     scanJobsConcurrentLimit: 1
     # A report is deleted after a day, which starts a new scan.
     scannerReportTTL: 24h
+  # The operator reads its settings only at its start, and the official chart restarts it for only some of them.
+  # This is a fingerprint of all of them. After a change, test_trivy.py fails and gives the new one.
+  podAnnotations: {platform.thecloudgeek.io/settings: "b699ba17404a"}
   compliance: {specs: []}
   # The operator makes its own empty Secret. It has no password to keep.
   policiesBundle: {existingSecret: true}
