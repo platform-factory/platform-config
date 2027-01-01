@@ -1,0 +1,30 @@
+{{- if not (has .Values.mode (list "monitor" "enforce")) }}{{ fail "mode must be monitor or enforce" }}{{ end -}}
+# Hello World runs Python and never starts another program. An attacker who breaks in usually does.
+# It can't stop an attacker who stays inside Python.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: hello-world
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: hello-world}
+  options:
+    - {name: policy-mode, value: {{ .Values.mode }}}
+  kprobes:
+    # Linux calls this each time a program is about to start.
+    - call: security_bprm_check
+      syscall: false
+      args:
+        - {index: 0, type: linux_binprm}
+      selectors:
+        # Any program that Python starts, even another Python.
+        - matchBinaries:
+            - {operator: In, values: [/usr/bin/python3, /usr/bin/python3.12]}
+          matchActions:
+            - {action: Sigkill}
+        # Any program other than Python, whoever starts it.
+        - matchArgs:
+            - {index: 0, operator: NotEqual, values: [/usr/bin/python3, /usr/bin/python3.12]}
+          matchActions:
+            - {action: Sigkill}

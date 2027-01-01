@@ -20,6 +20,7 @@ import test_checker
 import test_falco
 import test_packages
 import test_runners
+import test_tetragon
 import test_tools
 import test_trivy
 import yaml
@@ -36,7 +37,7 @@ def placed(docs, root, path):
 
 def charts():
     """Every chart that starts a container, and the root charts that hold their network rules."""
-    for case, name in ((test_falco.Falco, "falco"), (test_trivy.Trivy, "trivy"), (test_runners.Runners, "runners"), (test_packages.Packages, "packages")):
+    for case, name in ((test_falco.Falco, "falco"), (test_trivy.Trivy, "trivy"), (test_runners.Runners, "runners"), (test_packages.Packages, "packages"), (test_tetragon.Tetragon, "tetragon")):
         case.setUpClass()
         yield case.root
         yield placed(case.made, case.root, (f"fleet/{name}", name))

@@ -1,0 +1,32 @@
+# fleet/dev/templates/tetragon.yaml has the namespace, the rights, the network rule, and the rule for pods.
+# "monitor" only reports. "enforce" kills. fleet/dev/values.yaml chooses.
+mode: monitor
+tetragon:
+  # Its own network, not the machine's.
+  hostNetwork: false
+  # We write its rights ourselves. Without the second program, nothing may create new kinds of object.
+  serviceAccount: {create: false, name: tetragon}
+  tetragonOperator: {enabled: false}
+  crds: {installMethod: helm}
+  tetragon:
+    image:
+      tag: v1.8.0@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a47553c822a9d
+    prometheus: {enabled: false}
+    # Only what the policy caught. By default it logs every program that starts.
+    exportAllowList: '{"event_set":["PROCESS_KPROBE"]}'
+    exportDenyList: ""
+    processCacheSize: 8192
+    resources:
+      requests: {cpu: 50m, memory: 256Mi}
+      limits: {memory: 768Mi}
+  export:
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: [ALL]}
+    resources:
+      requests: {cpu: 5m, memory: 16Mi}
+      limits: {memory: 64Mi}
+    stdout:
+      image:
+        tag: v1.1.1@sha256:cf701f96d1c8de30231792e35733e1ab07451e11751ef4f676f482836759da06

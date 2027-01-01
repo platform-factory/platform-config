@@ -1,0 +1,11 @@
+apiVersion: v2
+name: tetragon
+description: Stops a program that a service should never start. A trial, for development only.
+type: application
+version: 0.1.0
+# The official chart. A copy is in charts/, so a change upstream can't reach a cluster.
+# test_tetragon.py checks that the copy is the official file.
+dependencies:
+  - name: tetragon
+    version: 1.8.0
+    repository: https://helm.cilium.io
