@@ -51,6 +51,20 @@ jobs:
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_falco.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_allowances.py
 
+      # Kubescape's rules come from one exact release. The script runs its image by digest, without a network.
+      - name: Look for dangerous settings in everything the charts make
+        env:
+          RULES: https://github.com/kubescape/regolibrary/releases/download/v2.0.39
+        run: |
+          mkdir "$RUNNER_TEMP/rules"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/rules/security.json" "$RULES/security"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/rules/default_config_inputs.json" "$RULES/default_config_inputs"
+          sha256sum -c - <<END
+          325f53b739ae719fbf8f51e169ca501790bd20104f88d779ed1d5bafca46ed8f  $RUNNER_TEMP/rules/security.json
+          6e05e01793eecc8dad788ae3b0d83138ae9eddb6f5932c113ae1bd8ffc97b8c7  $RUNNER_TEMP/rules/default_config_inputs.json
+          END
+          HELM=helm python3 -B fleet/tests/settings_scan.py "$RUNNER_TEMP/rules"
+
       - name: Check the opt-in private development controllers
         run: |
           helm lint fleet/observability

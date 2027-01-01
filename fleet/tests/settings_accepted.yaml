@@ -1,0 +1,51 @@
+# Serious findings of settings_scan.py that we know and keep. Each needs a reason.
+# "everything" accepts a check for every chart. Use it only when the check itself doesn't fit.
+# An entry that finds nothing anymore fails the check, so that this list stays true.
+
+# Checks that don't fit
+- control: C-0211
+  where: everything
+  because: It wants every optional security field filled in, such as SELinux options, which Google's machines don't use. The dangerous cases have their own checks.
+- control: C-0270
+  where: everything
+  because: A CPU limit slows a program down even when the machine is idle. Ours reserve CPU and limit memory instead.
+
+# Falco watches the whole machine, so it needs more than any other program. test_falco.py fixes how much.
+- control: C-0045
+  where: platform-falco/DaemonSet/falco
+  because: It connects to the container software to learn which pod a program belongs to. That connection can't be read-only.
+- control: C-0046
+  where: platform-falco/DaemonSet/falco
+  because: Five named rights let it load its probe and read about other programs. It has no others.
+- control: C-0048
+  where: platform-falco/DaemonSet/falco
+  because: It reads about the machine's programs from the machine's own folders.
+
+- control: C-0048
+  where: platform-collector/DaemonSet/collector
+  because: It reads the log files of every pod, which are in a folder of the machine.
+
+# These talk to the cluster's API, which is their job. Their tests fix what each may do there.
+- control: C-0261
+  where: platform-checker/Deployment/platform-checker
+  because: It asks the cluster to refuse bad changes.
+- control: C-0261
+  where: platform-collector/DaemonSet/collector
+  because: It asks the cluster which pod a log or a number belongs to.
+- control: C-0261
+  where: platform-packages/CronJob/snapshots
+  because: It makes and deletes disk snapshots through that API, and may do nothing else there.
+- control: C-0261
+  where: platform-runners/Deployment/controller
+  because: It starts a pod for each job.
+- control: C-0261
+  where: platform-trivy/Deployment/trivy-operator
+  because: It lists the images that run, and starts a pod for each scan.
+
+# False alarms
+- control: C-0012
+  where: platform-checker/ConfigMap/checker-program
+  because: The program names the folder that holds its token. The token isn't there.
+- control: C-0012
+  where: platform-trivy/ConfigMap/trivy-operator-config
+  because: Names of settings contain the word "secret". The settings are off or empty.

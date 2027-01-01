@@ -1,4 +1,4 @@
-# Security alerts
+# Security alerts and checks
 
 Google checks every cluster's version and settings, and writes what it finds to the project's log. Our own [image scanner](../trivy/) looks for known flaws in the images that run, and [Falco](../falco/) looks for programs that do what attackers do. Nobody gets a message unless you ask for one. The alerts in this folder send an email when one of them finds something.
 
@@ -20,12 +20,12 @@ You need `gcloud`, `curl`, and `jq`, and permission to create alerts in the proj
    ALERT_EMAIL=EMAIL_ADDRESS ./create.sh PROJECT_ID google-findings.json image-flaws.json falco.json
    ```
 
-   Leave out the alert of a tool that the cluster doesn't have. Replace the following:
+   Leave out the alert of a tool that the cluster doesn't have. Google refuses the alert for images until the scanner's first numbers arrive, a few minutes after it starts. Replace the following:
 
    - `EMAIL_ADDRESS`: the address that receives the alerts
    - `PROJECT_ID`: the ID of the project to create the alerts in
 
-2. To test the alert for Google's findings, write an entry that looks like a finding. Wait at least three minutes first, because a new alert takes time to start.
+2. To test the alert for Google's findings, write an entry that looks like a finding. Wait ten minutes first, because a new alert takes time to start. In one of our projects it took more than four.
 
    ```bash
    gcloud logging write containersecurity.googleapis.com/finding \
@@ -50,3 +50,21 @@ The first two alerts report only what's new:
 - To see every flaw in an image, [read the scanner's reports](../trivy/README.md#read-the-reports).
 
 If an update removes many flaws from an image, a new flaw in the next two days can stay below the old count. Its email then arrives up to two days late.
+
+## The check on pull requests
+
+Every pull request here runs [Kubescape](https://github.com/kubescape/kubescape) on everything that our charts make. It looks for dangerous settings, such as a privileged container. A finding that's high or critical fails the required check.
+
+Kubescape runs as a container with no network and no credentials. It can read only the rendered files, and its rules come from one exact release.
+
+If it refuses your change, fix the setting. If the setting is right, add an entry with a reason to [`settings_accepted.yaml`](../tests/settings_accepted.yaml). The check also fails for an entry that no longer finds anything, so the list stays true.
+
+To run the check yourself, you need Docker, Helm, and Python with PyYAML. Download the two rule files as [the workflow](../../.github/workflows/charts.yml) does, and then run the following command from the repository's root:
+
+```bash
+HELM=helm python3 -B fleet/tests/settings_scan.py RULES_FOLDER
+```
+
+Replace `RULES_FOLDER` with the folder that holds the two files.
+
+To update Kubescape, change the image in [`settings_scan.py`](../tests/settings_scan.py). To update its rules, change the release and both checksums in the workflow.
