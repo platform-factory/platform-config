@@ -1,0 +1,180 @@
+{{- /*
+Tetragon can kill a program as it starts. This is a trial, and development is the only environment that may have
+it: a wrong policy stops a healthy service. fleet/tetragon has the policy.
+*/ -}}
+{{- $security := get (.Values.security | default dict) .Values.environment | default dict }}
+{{- with $security.tetragon }}
+{{- if ne $.Values.environment "development" }}{{ fail "Tetragon is a trial, for development only" }}{{ end }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-tetragon
+  labels:
+    platform.thecloudgeek.io/environment: {{ $.Values.environment }}
+    platform.thecloudgeek.io/area: security
+    # It changes what the machine's kernel does, which no stricter level allows. The rule below allows only Tetragon.
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tetragon
+  namespace: platform-tetragon
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+# It reads which pods run and which policies there are. It can't change anything or read a Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-tetragon
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [cilium.io]
+    resources: [tracingpolicies, tracingpoliciesnamespaced]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: platform-tetragon
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: platform-tetragon}
+subjects:
+  - {kind: ServiceAccount, name: tetragon, namespace: platform-tetragon}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-only
+  namespace: platform-tetragon
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: {{ $security.api }}}
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.tetragon.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        variables.pod.serviceAccountName == "tetragon" &&
+        (!has(variables.pod.ephemeralContainers) || variables.pod.ephemeralContainers.size() == 0) &&
+        (variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])).all(c,
+          c.image.matches("^quay[.]io/cilium/(tetragon|hubble-export-stdout):[^@]+@sha256:[0-9a-f]{64}$"))
+      message: Only Tetragon runs here, from exact images.
+    # The step that runs first prepares a folder of the kernel with full control, and then ends.
+    - expression: >-
+        (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
+        (!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+        (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        variables.pod.containers.all(c, has(c.securityContext) &&
+          (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+          has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) &&
+          "ALL" in c.securityContext.capabilities.drop)
+      message: Tetragon stays off the machine's network, and only its first step gets full control.
+    - expression: >-
+        !has(variables.pod.volumes) || variables.pod.volumes.all(v, !has(v.hostPath) || v.hostPath.path in
+          ["/proc", "/sys/fs/bpf", "/var/log/tetragon", "/var/run/cilium", "/var/run/tetragon"])
+      message: Tetragon gets five named folders of the machine.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.tetragon.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.tetragon.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-tetragon
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-tetragon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: platform-tetragon
+      server: https://kubernetes.default.svc
+    # Only for the policy, because that is the only kind below that the chart makes there.
+    - namespace: orders
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: apps, kind: DaemonSet}
+    - {group: cilium.io, kind: TracingPolicyNamespaced}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-tetragon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform-tetragon
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ .revision | quote }}
+    path: fleet/tetragon
+    helm:
+      releaseName: tetragon
+      parameters:
+        - {name: mode, value: {{ .mode }}}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-tetragon
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - FailOnSharedResource=true
+      - ServerSideApply=true
+      # The policy's kind arrives in the same sync.
+      - SkipDryRunOnMissingResource=true
+{{- end }}

@@ -263,6 +263,16 @@
         "properties": {
           "trivy": {"$ref": "#/definitions/revision"},
           "falco": {"$ref": "#/definitions/revision"},
+          "tetragon": {
+            "type": "object",
+            "$comment": "A trial, for development only. The template refuses it anywhere else.",
+            "additionalProperties": false,
+            "required": ["revision", "mode"],
+            "properties": {
+              "revision": {"$ref": "#/definitions/revision"},
+              "mode": {"enum": ["monitor", "enforce"]}
+            }
+          },
           "api": {
             "type": "string",
             "$comment": "The addresses of the cluster's own API, as in platform-network. Never wider than a /28.",

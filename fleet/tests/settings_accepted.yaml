@@ -21,6 +21,23 @@
   where: platform-falco/DaemonSet/falco
   because: It reads about the machine's programs from the machine's own folders.
 
+# A trial in development only. Tetragon stops programs from inside the kernel, so it can do anything on the machine.
+- control: C-0045
+  where: platform-tetragon/DaemonSet/tetragon
+  because: It loads its policy through the kernel's own folder, which must be writable.
+- control: C-0046
+  where: platform-tetragon/DaemonSet/tetragon
+  because: Five named rights let it load its policy and stop another program. One of them, SYS_ADMIN, is close to full control.
+- control: C-0048
+  where: platform-tetragon/DaemonSet/tetragon
+  because: It reads about the machine's programs, and keeps its policy and log, in five named folders of the machine.
+- control: C-0057
+  where: platform-tetragon/DaemonSet/tetragon
+  because: Only the step that runs first has full control. It prepares the kernel's folder and ends. The official chart can't leave it out.
+- control: C-0261
+  where: platform-tetragon/DaemonSet/tetragon
+  because: It asks the cluster's API which pods a policy covers. It can read pods and policies, and change nothing.
+
 - control: C-0048
   where: platform-collector/DaemonSet/collector
   because: It reads the log files of every pod, which are in a folder of the machine.
