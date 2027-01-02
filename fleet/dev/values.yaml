@@ -28,7 +28,7 @@ paths:
 workloadRegistry: us-central1-docker.pkg.dev/pf-b62b8328-mgmt/workloads
 # The commit of this repository whose fleet/service chart renders each service.
 # Merge a change to that chart first, then name its commit here.
-serviceRevision: "b6aa3e5cdd0c9e1320c1584d6310861b22e63864"
+serviceRevision: "c62e6ce41227766109f8e77251a043cd2de550c8"
 # The private way for environments to send their logs and metrics to one receiver. An
 # environment sends once its line names a commit of this repository as its collector, so
 # each is switched on by itself. platform-network has the same addresses.

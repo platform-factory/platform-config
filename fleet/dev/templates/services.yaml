@@ -12,9 +12,13 @@ are read. The chart itself stays at the reviewed commit in serviceRevision.
   {{- $paths = append $paths (dict "name" $name "stages" $stages) }}
 {{- end }}
 {{- $disks := list }}
+{{- $secrets := list }}
 {{- range $domain := .Values.approvedDomains }}
   {{- range include "fleet.disks" (dict "root" $ "domain" $domain.name) | fromJsonArray }}
     {{- $disks = append $disks (printf "%s/%s" $domain.name .) }}
+  {{- end }}
+  {{- range include "fleet.secrets" (dict "root" $ "domain" $domain.name) | fromJsonArray }}
+    {{- $secrets = append $secrets (printf "%s/%s" $domain.name .) }}
   {{- end }}
 {{- end }}
 ---
@@ -101,6 +105,7 @@ spec:
                 paths: {{ $paths | toJson }}
                 # Always here, also when empty, or the file could fill them in.
                 disks: {{ $disks | toJson }}
+                secrets: {{ $secrets | toJson }}
                 revision: {{ .Values.serviceRevision | quote }}
         - repoURL: {{ $github }}/platform-apps.git
           targetRevision: main

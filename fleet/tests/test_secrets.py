@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 import unittest
 
-from check import RELEASE, select, template
+from check import RELEASE, render_file, select, template
 from release import marked, permitted
-from test_allowances import REGISTRY, named, root, rule
+from test_allowances import REGISTRY, named, registered, root, rule
 import yaml
 
 FLEET = Path(__file__).resolve().parents[1]
@@ -181,6 +181,13 @@ class Folder(unittest.TestCase):
         for which in ({}, {"secrets": []}, {"secrets": allowed, "name": "other"}, {"secrets": allowed, "domain": "records"}):
             with self.subTest(which):
                 self.assertEqual(self.kinds(**which), {"Deployment", "Service"})
+
+    def test_an_allowance_reaches_the_folder_and_a_file_cannot_fake_one(self):
+        own = registered("other") + "platform: {secrets: [orders/other]}\n"
+        for name, contents, expected in (("shop", registered("shop"), True), ("other", own, False)):
+            with self.subTest(name):
+                project = named(render_file(cluster(), f"orders/{name}.yaml", contents), "AppProject")["orders-" + name]
+                self.assertEqual("SealedSecret" in str(project), expected)
 
 
 class Controller(unittest.TestCase):
