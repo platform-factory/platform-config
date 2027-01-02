@@ -57,7 +57,8 @@ connection:
 # repository whose chart runs it. "api" is where the cluster's own API answers, as in
 # platform-management. See ../trivy/README.md and ../falco/README.md. "sealedSecrets" runs the
 # controller that opens locked secrets, and "secrets" lists the services that may have one in
-# that environment only, as domain/service. See ../secrets/README.md.
+# that environment only, as domain/service. See ../secrets/README.md. "signatures" runs the signature
+# checker, a trial that only development may have. See ../signatures/README.md.
 security:
   development:
     api: 172.28.255.240/28

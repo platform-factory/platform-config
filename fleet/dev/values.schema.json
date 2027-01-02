@@ -264,6 +264,10 @@
           "trivy": {"$ref": "#/definitions/revision"},
           "falco": {"$ref": "#/definitions/revision"},
           "sealedSecrets": {"$ref": "#/definitions/revision"},
+          "signatures": {
+            "$comment": "A trial, for development only. The template refuses it anywhere else.",
+            "$ref": "#/definitions/revision"
+          },
           "secrets": {
             "$comment": "domain/service of each service that may have a locked secret in this environment.",
             "type": "array",

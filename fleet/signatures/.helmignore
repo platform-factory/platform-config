@@ -1,0 +1,3 @@
+# The official chart is here to compare with. Helm must not load it.
+official/
+README.md

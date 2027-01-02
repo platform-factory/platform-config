@@ -1,0 +1,278 @@
+{{- /*
+The signature checker reports a service image that our own publish workflow did not build. It refuses
+nothing. This is a trial, and development is the only environment that may have it: its grant in
+platform-access names development's cluster, and nobody has decided what it does anywhere else. An
+environment gets it only by naming a commit of this repository under "security", whose fleet/signatures
+chart runs it.
+
+The cluster's API asks the checker about every change in a domain's namespace, so a slow or broken checker
+could hold up every release. fleet/signatures sets it to let a workload through whenever it can't answer.
+*/ -}}
+{{- $security := get (.Values.security | default dict) .Values.environment | default dict }}
+{{- with $security.signatures }}
+{{- if ne $.Values.environment "development" }}{{ fail "The signature checker is a trial, for development only" }}{{ end }}
+{{- $me := dict "kind" "ServiceAccount" "name" "policy-controller-webhook" "namespace" "platform-signatures" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-signatures
+  labels:
+    platform.thecloudgeek.io/environment: {{ $.Values.environment }}
+    platform.thecloudgeek.io/area: security
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+# platform-access lets this identity, in this namespace, download our service images. It reads the signed
+# build record that is stored with each one. Keep both names: the grant names them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: policy-controller-webhook
+  namespace: platform-signatures
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+---
+# The official chart's rights, with two taken away: reading any Secret in the cluster, and changing any new
+# kind's definition. Without pull secrets it needs neither. It keeps its own entries with the cluster's API
+# up to date, so it may change those four, by name, and the definitions of its own two kinds.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: policy-controller-webhook
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]
+    verbs: [list, watch]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]
+    resourceNames:
+      - policy.sigstore.dev
+      - defaulting.clusterimagepolicy.sigstore.dev
+      - validating.clusterimagepolicy.sigstore.dev
+    verbs: [get, update, delete]
+  # It makes its namespace the owner of those entries.
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [platform-signatures]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [namespaces/finalizers]
+    resourceNames: [platform-signatures]
+    verbs: [update]
+  # It looks at a workload's identity for pull secrets. Ours have none, so it never needs to read one.
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get]
+  - apiGroups: [policy.sigstore.dev]
+    resources: [clusterimagepolicies, clusterimagepolicies/status, trustroots, trustroots/status]
+    verbs: [get, list, update, watch, patch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    resourceNames: [clusterimagepolicies.policy.sigstore.dev, trustroots.policy.sigstore.dev]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: policy-controller-webhook
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: policy-controller-webhook}
+subjects:
+  - {{ $me | toJson }}
+---
+# In its own namespace it reads its settings, and keeps its certificate and its copy of the policies.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: policy-controller-webhook
+  namespace: platform-signatures
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, secrets]
+    verbs: [get, list, update, watch]
+  # Only one copy of it works at a time. This is how the copies agree on which.
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, create, update, delete, patch, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [config-image-policies, config-sigstore-keys]
+    verbs: [get, list, create, update, patch, watch]
+  - apiGroups: [policy.sigstore.dev]
+    resources: [trustroots]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: policy-controller-webhook
+  namespace: platform-signatures
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: policy-controller-webhook}
+subjects:
+  - {{ $me | toJson }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-by-default
+  namespace: platform-signatures
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: checker
+  namespace: platform-signatures
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: {control-plane: policy-controller-webhook}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The cluster's API asks through Google's relay pod, and not from the API's own addresses. If this rule
+    # is wrong, nothing fails: every workload goes through unchecked, and no warning ever appears.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: konnectivity-agent}
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    {{- include "packages.toNames" . | nindent 4 }}
+    # The cluster's own API.
+    - to:
+        - ipBlock: {cidr: {{ $security.api }}}
+      ports:
+        - {protocol: TCP, port: 443}
+    # Google's metadata, where it gets its short-lived pass for our images.
+    - to:
+        - ipBlock: {cidr: 169.254.169.254/32}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8080}
+    # Our registry, and Sigstore's public keys. Neither has fixed addresses.
+    {{- include "runners.toInternet" . | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pods.signatures.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: pod
+      expression: object.spec
+  validations:
+    - expression: >-
+        variables.pod.serviceAccountName == "policy-controller-webhook" &&
+        {{ include "runners.onlyImage" "ghcr.io/sigstore/policy-controller/policy-controller@" | nindent 8 | trim }}
+      message: Only the signature checker runs here, from an exact image.
+    - expression: >-
+        !has(variables.pod.volumes) ||
+        variables.pod.volumes.all(v, has(v.emptyDir) || has(v.projected))
+      message: The checker gets an empty folder and its own token.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pods.signatures.platform.thecloudgeek.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  policyName: pods.signatures.platform.thecloudgeek.io
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: platform-signatures
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-signatures
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+  destinations:
+    - namespace: platform-signatures
+      server: https://kubernetes.default.svc
+  # The checker's two kinds, its policies, and its four entries with the cluster's API. The chart can't
+  # give the checker any rights.
+  clusterResourceWhitelist:
+    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+    - {group: policy.sigstore.dev, kind: ClusterImagePolicy}
+    - {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration}
+    - {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: Secret}
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-signatures
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: platform-signatures
+  source:
+    repoURL: https://github.com/{{ $.Values.gitOwner }}/platform-config.git
+    targetRevision: {{ . | quote }}
+    path: fleet/signatures
+    helm:
+      releaseName: policy-controller
+      valuesObject:
+        registry: {{ $.Values.workloadRegistry }}
+        owner: {{ $.Values.gitOwner }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-signatures
+  syncPolicy:
+    automated:
+      selfHeal: true
+    # A policy can't be made until the checker answers, which takes a moment after it starts.
+    retry:
+      limit: 5
+      backoff: {duration: 10s, factor: 2, maxDuration: 2m}
+    syncOptions:
+      - FailOnSharedResource=true
+{{- end }}

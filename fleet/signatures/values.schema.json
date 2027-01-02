@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "registry", "owner", "workflows", "services"],
+  "properties": {
+    "global": {"type": "object"},
+    "image": {"type": "string", "pattern": "^ghcr[.]io/sigstore/policy-controller/policy-controller@sha256:[0-9a-f]{64}$"},
+    "registry": {"type": "string", "pattern": "^[a-z0-9.-]+(/[a-z0-9._-]+)+$"},
+    "owner": {"type": "string", "pattern": "^[A-Za-z0-9-]+$"},
+    "workflows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "commits"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+        "commits": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,39}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow", "repositoryId"],
+        "properties": {
+          "workflow": {"type": "string", "pattern": "^[a-z0-9-]+[.]yml$"},
+          "repositoryId": {"type": "string", "pattern": "^[0-9]+$"}
+        }
+      }
+    }
+  }
+}
