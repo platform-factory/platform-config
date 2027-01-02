@@ -1,0 +1,225 @@
+{{- /*
+The signature checker. The cluster's API asks it about each new or changed workload in a namespace that has
+the label policy.sigstore.dev/include. It only reports: every setting that could make it refuse a workload is
+set here to let the workload through.
+
+These objects are the official chart's, written out, with the four differences that README.md lists.
+test_signatures.py compares them with the official chart.
+*/ -}}
+{{- $labels := dict "app.kubernetes.io/name" "policy-controller" "app.kubernetes.io/instance" "policy-controller" "control-plane" "policy-controller-webhook" }}
+# An image that no policy covers gets a warning. Without this line, the checker refuses it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-policy-controller
+  namespace: {{ .Release.Namespace }}
+data:
+  no-match-policy: warn
+---
+# The checker keeps its own copy of the policies and of Sigstore's public keys in these two. Git holds no
+# contents, so Argo CD leaves them alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-image-policies
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-sigstore-keys
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: policy-controller-webhook-logging
+  namespace: {{ .Release.Namespace }}
+data:
+  zap-logger-config: |-
+    {
+      "level": "info",
+      "development": false,
+      "outputPaths": ["stdout"],
+      "errorOutputPaths": ["stderr"],
+      "encoding": "json",
+      "encoderConfig": {
+        "timeKey": "ts",
+        "levelKey": "level",
+        "nameKey": "logger",
+        "callerKey": "caller",
+        "messageKey": "msg",
+        "stacktraceKey": "stacktrace",
+        "lineEnding": "",
+        "levelEncoder": "",
+        "timeEncoder": "iso8601",
+        "durationEncoder": "",
+        "callerEncoder": ""
+      }
+    }
+  loglevel.controller: info
+  loglevel.webhook: info
+---
+# The checker makes its own certificate and keeps it here. It may change this Secret, and can't make one.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: webhook-certs
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhook
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  ports:
+    - {name: https, port: 443, protocol: TCP, targetPort: https}
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: policy-controller-webhook
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      serviceAccountName: policy-controller-webhook
+      automountServiceAccountToken: true
+      # The official chart leaves these two out. The namespace's pod security level needs them.
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: policy-controller-webhook
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SYSTEM_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+            - {name: CONFIG_LOGGING_NAME, value: policy-controller-webhook-logging}
+            - {name: CONFIG_OBSERVABILITY_NAME, value: policy-controller-webhook-observability}
+            - {name: METRICS_DOMAIN, value: sigstore.dev/policy}
+            - {name: WEBHOOK_NAME, value: webhook}
+            - {name: HOME, value: /home/nonroot}
+          ports:
+            - {containerPort: 8443, name: https, protocol: TCP}
+            - {containerPort: 9090, name: metrics, protocol: TCP}
+          resources:
+            limits: {cpu: 200m, memory: 512Mi}
+            requests: {cpu: 100m, memory: 128Mi}
+          livenessProbe:
+            failureThreshold: 6
+            initialDelaySeconds: 30
+            periodSeconds: 1
+            httpGet:
+              port: 8443
+              scheme: HTTPS
+              path: /healthz
+              httpHeaders:
+                - {name: k-kubelet-probe, value: webhook}
+          readinessProbe:
+            failureThreshold: 6
+            initialDelaySeconds: 20
+            periodSeconds: 1
+            httpGet:
+              port: 8443
+              scheme: HTTPS
+              path: /readyz
+              httpHeaders:
+                - {name: k-kubelet-probe, value: webhook}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+            runAsUser: 1000
+          volumeMounts:
+            # Without a folder to write in, the program that fetches Sigstore's keys stops.
+            - {mountPath: /home/nonroot, name: writable-home-dir}
+      # The official value. The checker finishes the questions it has before it stops.
+      terminationGracePeriodSeconds: 300
+      volumes:
+        - {name: writable-home-dir, emptyDir: {}}
+---
+# The checker fills in the rest of each entry below when it starts: what to ask about, the path, and its
+# certificate. It also puts the first line of each namespaceSelector there, and Git has the same line, so
+# that Argo CD and the checker never undo each other's work.
+#
+# This entry CHANGES a workload: for an image named by a tag alone, it looks up the digest and writes it in.
+# That would happen before the cluster's own rule looks, and the rule that a release names its digest would
+# never refuse anything again. So it asks only about namespaces with a label that no namespace has. Never
+# give a namespace that label.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: policy.sigstore.dev
+webhooks:
+  - name: policy.sigstore.dev
+    namespaceSelector:
+      matchExpressions:
+        - {key: webhooks.knative.dev/exclude, operator: DoesNotExist}
+        - {key: policy.sigstore.dev/rewrite-tags, operator: In, values: ["true"]}
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {name: webhook, namespace: {{ .Release.Namespace }}}
+    # If the checker is down or slow, the workload goes through.
+    failurePolicy: Ignore
+    sideEffects: None
+    reinvocationPolicy: IfNeeded
+    timeoutSeconds: 3
+---
+# This entry only looks, and answers with a warning or with nothing.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy.sigstore.dev
+webhooks:
+  - name: policy.sigstore.dev
+    namespaceSelector:
+      matchExpressions:
+        - {key: webhooks.knative.dev/exclude, operator: DoesNotExist}
+        - {key: policy.sigstore.dev/include, operator: In, values: ["true"]}
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {name: webhook, namespace: {{ .Release.Namespace }}}
+    failurePolicy: Ignore
+    sideEffects: None
+    timeoutSeconds: 5
+---
+# These two check the policies themselves, and no workload. A policy that the checker can't read is refused.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: defaulting.clusterimagepolicy.sigstore.dev
+webhooks:
+  - name: defaulting.clusterimagepolicy.sigstore.dev
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {name: webhook, namespace: {{ .Release.Namespace }}}
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    sideEffects: None
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating.clusterimagepolicy.sigstore.dev
+webhooks:
+  - name: validating.clusterimagepolicy.sigstore.dev
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {name: webhook, namespace: {{ .Release.Namespace }}}
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    sideEffects: None

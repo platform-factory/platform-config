@@ -56,6 +56,9 @@
   where: platform-runners/Deployment/controller
   because: It starts a pod for each job.
 - control: C-0261
+  where: platform-signatures/Deployment/policy-controller-webhook
+  because: It reads the policies from that API, and keeps its own entries there up to date.
+- control: C-0261
   where: platform-trivy/Deployment/trivy-operator
   because: It lists the images that run, and starts a pod for each scan.
 

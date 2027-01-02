@@ -1,0 +1,23 @@
+# fleet/dev/templates/signatures.yaml has the namespace, the rights, the network rules, and the rule for
+# pods. It also gives "registry" and "owner". To upgrade, see README.md.
+
+# Sigstore's policy-controller v0.13.1, by its digest.
+image: ghcr.io/sigstore/policy-controller/policy-controller@sha256:0bcd60beb93f4427c29cf3a669743caf58490e98ded4380c33c09f092734a6ab
+# Where the services' images are, and the GitHub organization that builds them.
+registry: ""
+owner: ""
+# The repository with the publish workflows, and every commit of it whose images may still run somewhere.
+# An image that another commit built gets a warning. Add the new commit before a service moves to it, and
+# remove a commit only when no environment runs its images anymore.
+workflows:
+  repository: platform-workflows
+  commits:
+    - 295b27135058a35719bf4462e1888a2bb742d7d7
+    - 78fe522a2cd72b6f7e2746c15bb731edf8074637
+# The services that have a policy. "workflow" is the file that builds the service. "repositoryId" is the
+# number GitHub gave the service's repository, which stays the same if someone deletes the repository and
+# makes another with its name. An image of a service that isn't here gets the warning "no matching policies".
+services:
+  hello-world:
+    workflow: publish-hello-world.yml
+    repositoryId: "1495124721"

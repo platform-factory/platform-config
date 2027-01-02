@@ -1,0 +1,55 @@
+{{- /*
+One policy for each service in values.yaml. An image of the service passes if it carries a build record that
+GitHub signed and that says all of this:
+
+- one of the listed commits of the service's publish workflow built it
+- the workflow was called from the service's own repository, on its main branch
+- it ran on a machine that GitHub hosts
+
+The record format allows one signer for each authority, so each commit gets its own. An image passes if any
+one of them passes. "mode: warn" is what makes a failure a warning. Refusing is a separate decision.
+*/ -}}
+{{- $workflows := printf "https://github.com/%s/%s/.github/workflows" .Values.owner .Values.workflows.repository }}
+{{- range $service, $from := .Values.services }}
+---
+apiVersion: policy.sigstore.dev/v1alpha1
+kind: ClusterImagePolicy
+metadata:
+  name: {{ $service }}-built-by-our-workflow
+  annotations:
+    # After the checker runs. It checks each policy itself, and a policy can't be made before that.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  mode: warn
+  images:
+    - glob: {{ $.Values.registry }}/{{ $service }}@*
+  authorities:
+    {{- range $.Values.workflows.commits }}
+    - name: workflow-commit-{{ . | trunc 7 }}
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subject: {{ $workflows }}/{{ $from.workflow }}@{{ . }}
+      ctlog:
+        url: https://rekor.sigstore.dev
+      signatureFormat: bundle
+      attestations:
+        - name: build-record
+          predicateType: https://slsa.dev/provenance/v1
+          policy:
+            type: cue
+            data: |
+              predicateType: "https://slsa.dev/provenance/v1"
+              predicate: buildDefinition: {
+                externalParameters: workflow: {
+                  repository: "https://github.com/{{ $.Values.owner }}/{{ $service }}"
+                  ref:        "refs/heads/main"
+                }
+                internalParameters: github: {
+                  repository_id:      {{ $from.repositoryId | quote }}
+                  runner_environment: "github-hosted"
+                }
+              }
+    {{- end }}
+{{- end }}

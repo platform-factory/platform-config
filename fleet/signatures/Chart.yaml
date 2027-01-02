@@ -1,0 +1,8 @@
+apiVersion: v2
+name: signatures
+description: Reports an image that our own publish workflow did not build
+type: application
+version: 0.1.0
+# The templates here are ours. The official chart, policy-controller 0.10.5, is in official/ to compare with,
+# and is never installed. README.md says why, and test_signatures.py checks each difference.
+appVersion: 0.13.1
