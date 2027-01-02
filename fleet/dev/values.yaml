@@ -63,7 +63,7 @@ security:
   development:
     api: 172.28.255.240/28
     trivy: "1c9bd069711b1ce1b58cb0790bbb242fb29f24d5"
-    falco: "6b0991b9959e2f2e41b3945ed88ff6b5d3306ebe"
+    falco: "60a3b0fb05d5b01cc1999cdbb78e6bb08b7c2ff5"
   staging:
     api: 172.29.255.240/28
     trivy: "1c9bd069711b1ce1b58cb0790bbb242fb29f24d5"
