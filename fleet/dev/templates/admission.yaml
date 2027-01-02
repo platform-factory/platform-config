@@ -7,7 +7,11 @@
   {{- end }}
 {{- end }}
 {{- $disks := include "fleet.disks" (dict "root" $ "domain" $domain) | fromJsonArray }}
-{{- if and $disks $secrets }}
+{{- $own := include "fleet.secrets" (dict "root" $ "domain" $domain) | fromJsonArray }}
+{{- if and $own $secrets }}
+{{- fail (printf "%s: give secrets either by security.ENVIRONMENT.secrets or by secretNames in a binding, not both" $domain) }}
+{{- end }}
+{{- if and $disks (or $secrets $own) }}
 {{- fail (printf "%s: a domain cannot have both disks and secrets yet" $domain) }}
 {{- end }}
 ---
@@ -39,6 +43,8 @@ spec:
       message: Request the registered workload identity and an approved image release tag.
     {{- if $disks }}
     {{- include "fleet.ownDisk" (dict "services" $disks "name" "object.metadata.name") | nindent 4 }}
+    {{- else if $own }}
+    {{- include "fleet.ownSecret" (dict "services" $own "name" "object.metadata.name") | nindent 4 }}
     {{- else }}
     {{- include "fleet.credentials" $secrets | nindent 4 }}
     {{- end }}
@@ -75,14 +81,18 @@ spec:
         {{- include "fleet.ownApplication" $domain | nindent 8 }}
       message: Only this service's own Argo CD Application may create or change it.
 {{- $resources := list "services" "deployments" "jobs" "cronjobs" }}
-{{- include "fleet.batch" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets) | nindent 0 }}
-{{- if or $secrets $disks }}
+{{- include "fleet.batch" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets "own" $own) | nindent 0 }}
+{{- if or $secrets $disks $own }}
   {{- $resources = append $resources "pods" }}
-  {{- include "fleet.podCredentials" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets "disks" $disks) | nindent 0 }}
+  {{- include "fleet.podCredentials" (dict "domain" $domain "registry" $.Values.workloadRegistry "secrets" $secrets "disks" $disks "own" $own) | nindent 0 }}
 {{- end }}
 {{- if $disks }}
   {{- $resources = append $resources "persistentvolumeclaims" }}
   {{- include "fleet.diskRequests" (dict "domain" $domain "services" $disks) | nindent 0 }}
+{{- end }}
+{{- if $own }}
+  {{- $resources = append $resources "sealedsecrets" }}
+  {{- include "fleet.sealedSecrets" (dict "domain" $domain "services" $own) | nindent 0 }}
 {{- end }}
 {{- range $resources }}
 ---

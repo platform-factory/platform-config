@@ -167,6 +167,10 @@ spec:
     {{- else }}
     - {group: batch, kind: {{ ternary "Job" "CronJob" (eq .profile "job") }}}
     {{- end }}
+    {{- if has (printf "%s/%s" $p.domain $p.name) ($p.secrets | default list) }}
+    # Locked. A plain Secret stays refused, so nobody can release one from Git by mistake.
+    - {group: bitnami.com, kind: SealedSecret}
+    {{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

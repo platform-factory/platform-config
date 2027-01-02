@@ -51,6 +51,7 @@ jobs:
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_falco.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_tetragon.py
           HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_allowances.py
+          HELM=helm python3 -B -m unittest discover -s fleet/tests -p test_secrets.py
 
       # Kubescape's rules come from one exact release. The script runs its image by digest, without a network.
       - name: Look for dangerous settings in everything the charts make
